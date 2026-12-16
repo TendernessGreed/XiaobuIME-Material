@@ -1,0 +1,37 @@
+buildscript {
+    repositories {
+        google { content { includeGroupByRegex 'com[.]android.*'; includeGroupByRegex 'androidx[.].*'; includeGroupByRegex 'com[.]google[.]testing.*' } }
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.2.1'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20'
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.20'
+    }
+}
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+android {
+    namespace 'com.xiaobuIME.material'
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'com.xiaobuIME.material'
+        ndk { abiFilters 'arm64-v8a' }
+        minSdk 34
+        targetSdk 35
+        versionCode 5
+        versionName '1.4'
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes.release { minifyEnabled false }
+}
+dependencies {
+    compileOnly 'io.github.libxposed:api:102.0.0'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'io.github.itoseo:coui:17.0.1'
+}

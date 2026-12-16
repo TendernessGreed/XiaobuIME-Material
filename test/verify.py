@@ -1,0 +1,84 @@
+"""只读交叉核验本地宿主和成品，不需要安卓设备。"""
+from pathlib import Path
+from zipfile import ZipFile
+from hashlib import sha256
+from loguru import logger
+from androguard.core.apk import APK
+from androguard.core.dex import DEX
+
+logger.remove()
+root = Path(__file__).resolve().parents[1]
+import sys
+out = root / "build/outputs/apk/release/XiaobuIME-Material-release-unsigned.apk"
+apk = APK(str(out))
+assert apk.get_app_name() == "小布输入法通透材质" and apk.get_package() == "com.xiaobuIME.material"
+assert apk.get_main_activity() == "com.xiaobuIME.material.Launcher"
+assert set(apk.get_permissions()) == {"com.xiaobuIME.material.STATUS","com.xiaobuIME.material.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+manifest = apk.get_android_manifest_xml()
+ns = "{http://schemas.android.com/apk/res/android}"
+assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
+assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
+assert manifest.find("application").get(ns+"description")
+assert apk.get_androidversion_name()=="1.4"
+assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
+assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
+with ZipFile(out) as z:
+    assert z.read(apk.get_app_icon()) == (root/"src/main/res/mipmap-hdpi/shortcut.webp").read_bytes()
+    assert z.read("META-INF/xposed/scope.list").decode().split() == ["com.oplus.keyboard"]
+    main = z.read("META-INF/xposed/java_init.list").decode().strip()
+    dexes=[z.read(n) for n in z.namelist() if n.endswith(".dex")]
+    module = DEX(next(d for d in dexes if b"Lcom/xiaobuIME/material/GlassModule;" in d))
+    strings = module.get_strings()
+    assert "最近放行" not in strings
+    assert "关闭后，仍可从LSPosed的模块设置进入。" in strings
+    assert "桌面图标已隐藏，可从LSPosed的模块设置进入。" in strings
+    assert {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")} == {"arm64-v8a"}
+    assert "需关闭LSPosed设置中“强制显示桌面图标”。" in strings
+    assert not any("小布输入法通透材质    1." in t for t in strings)
+    assert main == "com.xiaobuIME.material.GlassModule"
+    assert not any(t in b"".join(dexes) for t in [b"local.xiaobu.material", b"1.9.25.17", b"com.oplus.drs.core.db.a"])
+    assert "com.xiaobuIME.material.RESTART" in strings
+    assert "smart_corners" in strings and "setCornerRadius" in strings
+    assert not any("force-stop" in s or s == "su" or "ROOT 权限" in s for s in strings)
+    assert {"killProcess", "myPid", "material_enabled", "启用通透材质"} <= set(strings)
+    assert "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。\n可能存在适配问题。" in strings
+    assert module.get_class("L"+main.replace(".", "/")+";").get_superclassname() == "Lio/github/libxposed/api/XposedModule;"
+    assert not any(c.get_name().startswith("Lio/github/libxposed/") for c in module.get_classes())
+    calls = [i.get_output() for m in module.get_encoded_methods()
+             if m.get_class_name().startswith("Lcom/xiaobuIME/material/") and m.get_code()
+             for i in m.get_instructions() if i.get_name().startswith("invoke")]
+    assert not any(t in i for t in ["getLongVersionCode","getTextBeforeCursor","commitText","ClipboardManager","setBlurRadius"] for i in calls)
+    for target in ("Lcom/itos/coui/switch/SwitchKt;->Switch","Lcom/itos/coui/button/ButtonKt;->Button"):
+        assert any(target in i for i in calls),target
+    print("设置页已直接调用 COUI-Kit 开关和按钮")
+    print("名称、作用域、入口和权限检查通过")
+
+print("APK SHA-256",sha256(out.read_bytes()).hexdigest())
+if len(sys.argv)==1:
+    sys.exit(0)
+host = Path(sys.argv[1])
+assert sha256(host.read_bytes()).hexdigest()=="eb9122342e5f05f082ee92557c7505b0d06a3bec8bd5af949c658a40c5d516b2"
+src=APK(str(host))
+assert src.get_package()=="com.oplus.keyboard"
+methods = {}
+for method in DEX(src.get_dex()).get_encoded_methods():
+    methods[(method.get_class_name(),method.get_name(),method.get_descriptor())] = method
+def inspect(owner,name,desc,static=True):
+    method = methods[("L"+owner+";", name, desc)]
+    assert ("static" in method.get_access_flags_string()) == static
+    print(owner,name,desc,hex(method.get_code_off()))
+    return "\n".join(i.get_output() for i in method.get_instructions())
+
+editor = "Landroid/view/inputmethod/EditorInfo;"
+inspect("com/oplus/keyboard/service/ImeService","onCreate","()V",False)
+gate = inspect("com/oplus/drs/core/db/a","D","("+editor+")Z")
+assert "packageName" in gate and "com.android.settings" in gate and "mms_keyboard_material_adapted" in gate
+caller = "com/oplus/keyboard/input/manager/v"
+apply = inspect(caller,"a","("+editor+" Z)V")
+refresh = inspect(caller,"l","(Z Z)V")
+for body in (apply,refresh):
+    assert "Lcom/oplus/drs/core/db/a;->D(" in body
+assert "applyBlurEnable pkg=" in apply
+assert "Lcom/oplus/keyboard/base/util/f;->c()Z" in inspect("com/oplus/keyboard/base/util/f","b","()Z")
+print("宿主接口核验通过")
+print("APK SHA-256",sha256(out.read_bytes()).hexdigest())

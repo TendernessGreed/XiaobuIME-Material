@@ -1,0 +1,20 @@
+XiaobuIME-Material · 第三方声明
+
+本项目自有源码采用 GPL-3.0-only，见 LICENSE。以下资源及第三方组件保留各自的版权与许可。
+
+小布输入法原图标
+src/main/res/mipmap-hdpi/shortcut.webp
+项目维护者已获得原图标再分发授权。图标版权归原权利人所有，不适用本项目源码的 GPL 许可。此声明不授予其他用途的额外许可。
+
+COUI-Kit 17.0.1 · io.github.itoseo:coui
+使用未修改的上游库。上游自有代码采用 MPL-2.0，第三方资源另有声明。
+源码 https://github.com/ItosEO/COUI-Kit/tree/v17.0.1
+源码包 https://repo.maven.apache.org/maven2/io/github/itoseo/coui/17.0.1/coui-17.0.1-sources.jar
+见 licenses/MPL-2.0.txt 和 licenses/COUI-NOTICE.txt。
+
+AndroidX 与 Jetpack Compose · The Android Open Source Project
+https://android.googlesource.com/platform/frameworks/support/
+Kotlin · JetBrains https://github.com/JetBrains/kotlin
+libxposed API 102.0.0（仅编译期） https://github.com/libxposed/api
+Gradle Wrapper 9.4.1 https://github.com/gradle/gradle
+以上项目的 Apache License 2.0 见 licenses/Apache-2.0.txt。第三方附加声明仍适用。
