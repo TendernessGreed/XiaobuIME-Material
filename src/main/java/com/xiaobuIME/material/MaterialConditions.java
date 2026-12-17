@@ -41,10 +41,24 @@ final class MaterialConditions {
         });
         Object flag=safe(()->field(type,"c"));
         Object theme=safe(()->call(type,null,"c",boolean.class));
+        return base+" OplusSDK="+sdk+" 达到40="+(sdk instanceof Integer?(Integer)sdk>=40:null)
+                +" f.a="+(live instanceof Boolean?live:null)+" f.c="+(flag instanceof Boolean?flag:null)+" f.c()="+theme;
+    }
+
+    static boolean known(Method m) {
+        return m!=null && m.getName().equals("b") &&
+            m.getDeclaringClass().getName().equals("com.oplus.keyboard.base.util.f");
+    }
+
+    static Boolean support(ClassLoader loader) {
         Object support=safe(()->{
             Object t=call(loader.loadClass("c.a.c.i.obf.L"),null,"C",null);
-            return call(t.getClass(),t,"r",boolean.class);
+            return call(loader.loadClass("com.oplus.keyboard.base.theme.b"),t,"r",boolean.class);
         });
+        return support instanceof Boolean?(Boolean)support:null;
+    }
+
+    static String mode(ClassLoader loader) {
         Object mode=safe(()->{
             Method m=loader.loadClass("com.oplus.keyboard.utils.storage.a")
                 .getDeclaredMethod("f",String.class,String.class,String.class);
@@ -52,15 +66,9 @@ final class MaterialConditions {
             m.setAccessible(true);
             return m.invoke(null,null,"key_day_night_mode","MODE_FOLLOW_SYS");
         });
-        Boolean sdkOk=sdk instanceof Integer ? (Integer)sdk>=40 : null;
-        String reason="";
-        if(Boolean.FALSE.equals(sdkOk)) reason+=" SDK不足";
-        if(Boolean.FALSE.equals(live)) reason+=" f.a关闭";
-        if(Boolean.FALSE.equals(flag)) reason+=" f.c关闭";
-        if(Boolean.FALSE.equals(theme)) reason+=" 主题条件未通过";
-        return base+" OplusSDK="+sdk+" 达到40="+sdkOk+" f.a="+(live instanceof Boolean?live:null)
-            +" f.c="+(flag instanceof Boolean?flag:null)+" 主题支持="+support
-            +" 日夜模式="+(mode==null?"未知":"MODE_FOLLOW_SYS".equals(mode)?"跟随系统":"其他配置")
-            +" 主题综合判断="+theme+" 已检测到的阻断项="+(reason.isEmpty()?"无":reason)+"（null 为未知）";
+        if("MODE_FOLLOW_SYS".equals(mode)) return "跟随系统";
+        if("MODE_NIGHT_YES".equals(mode)) return "始终开启";
+        if("MODE_NIGHT_NO".equals(mode)) return "始终关闭";
+        return "未知";
     }
 }

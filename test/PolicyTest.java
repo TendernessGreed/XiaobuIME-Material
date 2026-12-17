@@ -2,6 +2,11 @@ package com.xiaobuIME.material;
 
 public final class PolicyTest {
     public static void main(String[] args) {
+        if(Policy.admission(true,true,false,"com.android.settings",true)!=Policy.EXTENDED ||
+           Policy.admission(true,true,false,"com.demo",false)!=Policy.EXTENDED ||
+           Policy.admission(false,true,false,"com.demo",false)!=Policy.ORIGINAL ||
+           Policy.admission(true,false,false,"com.android.settings",true)!=Policy.SYSTEM)
+            throw new AssertionError("强制放行策略错误");
         if (!Policy.CUSTOM_DEFAULT || !Policy.GLOBAL_DEFAULT) throw new AssertionError("自定义样式和全局生效应默认开启");
         if (!Policy.SMART_DEFAULT) throw new AssertionError("智能圆角应默认开启");
         for (boolean global : new boolean[]{false,true}) {

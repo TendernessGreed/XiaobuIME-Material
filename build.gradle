@@ -20,8 +20,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdk 34
         targetSdk 35
-        versionCode 2612172
-        versionName '1.6'
+        versionCode 2612173
+        versionName '1.7'
     }
     buildFeatures {
         compose true

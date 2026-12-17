@@ -12,7 +12,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.backdrop.drawCouiBackdrop
@@ -58,7 +59,7 @@ import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.switch.Switch
 import com.itos.coui.theme.CouiTheme
 
-private const val SMART_NOTE = "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。\n可能存在适配问题。"
+private const val SMART_NOTE = "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。"
 private val Blue = Color(0xFF0085FF)
 private val Green = Color(0xFF09B553)
 private val Amber = Color(0xFFDB8200)
@@ -71,6 +72,7 @@ class StatusActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("settings",0) }
     private val icon by lazy { ComponentName(this, "$packageName.Launcher") }
     private var enabled by mutableStateOf(true)
+    private var force by mutableStateOf(false)
     private var smart by mutableStateOf(Policy.SMART_DEFAULT)
     private var globalStyle by mutableStateOf(Policy.GLOBAL_DEFAULT)
     private var custom by mutableStateOf(Policy.CUSTOM_DEFAULT)
@@ -149,6 +151,7 @@ class StatusActivity : ComponentActivity() {
         updateImage()
         logEnd=SystemClock.elapsedRealtime()+Diagnostics.remaining(this,prefs)
         enabled=prefs.getBoolean(Policy.ENABLED,true)
+        force=prefs.getBoolean(Policy.FORCE,false)
         smart=prefs.getBoolean(Policy.SMART,Policy.SMART_DEFAULT)
         globalStyle=prefs.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT)
         custom=prefs.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT)
@@ -326,7 +329,7 @@ class StatusActivity : ComponentActivity() {
                         outcome="已确认小布输入法新进程接入。"
                     }
                     status=when {
-                        !data.containsKey(Policy.ENABLED) -> Status("模块待更新","请重启小布输入法以应用新版设置。",Amber,true)
+                        !data.containsKey(Policy.ENABLED) || (code==Policy.LOADED && !data.containsKey(Policy.FORCE)) -> Status("模块待更新","请重启小布输入法以应用新版设置。",Amber,true)
                         code==Policy.SCANNING -> Status("正在识别","正在检查材质接口。",Blue,true)
                         code!=Policy.LOADED -> Status("未工作","未找到匹配的材质接口。",Amber,true)
                         else -> Status("模块运行中",null,Green,true,!data.getBoolean("cornersReady"))
@@ -401,6 +404,12 @@ class StatusActivity : ComponentActivity() {
         }
     }
     @Composable private fun Panel() {
+        val info=diagnostics?.takeIf { diagnosticState==Policy.LOADED }
+        val forced=enabled && force && info?.getBoolean(Policy.FORCE)==true
+        val internal=info?.takeIf { it.containsKey("material") }?.getBoolean("material")
+        val warnSkin=enabled && info?.containsKey("support")==true && !info.getBoolean("support")
+        val failed=forced && internal==false
+        val warn=warnSkin || failed
         val base=paper
         val cyan=if(dark) Color(0xFF163E53) else Color(0xFFD6F3FF)
         val violet=if(dark) Color(0xFF393556) else Color(0xFFE3DFFF)
@@ -419,13 +428,22 @@ class StatusActivity : ComponentActivity() {
                         Label(status.name,21,ink,true)
                     }
                     Spacer(Modifier.height(5.dp))
-                    val note = status.note ?: if (enabled) "小布输入法将使用通透材质。" else "小布输入法将使用默认材质。"
+                    val note = status.note ?: if(warn) "请检查下方的材质设置。" else if (enabled) "小布输入法将使用通透材质。" else "小布输入法将使用默认材质。"
                     Label(note,14,muted)
                 }
                 Image(painterResource(R.mipmap.shortcut),null,Modifier.size(64.dp).shadow(7.dp,RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)))
             }
             Detail("LSPosed 模块",if(status.connected) "已启用" else "未确认",if(status.connected) Green else muted)
             Detail("小布输入法",host ?: "未安装")
+            if(warn) {
+                Column(Modifier.fillMaxWidth().padding(top=5.dp,bottom=12.dp)
+                    .background(if(dark) Color(0xFF422E1F) else Color(0xFFFFF4E5),RoundedCornerShape(15.dp))
+                    .padding(12.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    val warning=if(dark) Color(0xFFFFBD70) else Color(0xFF934900)
+                    if(warnSkin) Label("当前主题不支持通透材质，请在小布输入法中切换至默认主题。",13,warning)
+                    if(failed) Label("强制启用后通透材质仍未开启，请在「调试」中开启「记录日志」，复现问题后导出日志并反馈。",13,warning)
+                }
+            }
         }
     }
     @Composable private fun Section(name:String) {
@@ -441,16 +459,17 @@ class StatusActivity : ComponentActivity() {
         return onGloballyPositioned { keepFocusAreas[key]=it.boundsInRoot() }
     }
 
-    private fun keepsFocus(point:Offset)=picker || inputBounds.contains(point) ||
+    private fun keepsFocus(point:Offset)=picker || boxes.any { it.contains(point) } ||
         keepFocusAreas.values.any { it.contains(point) }
 
-    private var inputBounds = Rect.Zero
-    @Composable private fun InputTest() {
+    private val boxes=arrayOf(Rect.Zero,Rect.Zero)
+    @Composable private fun InputTest(index:Int) {
+        DisposableEffect(index) { onDispose { boxes[index]=Rect.Zero } }
         Section("输入测试")
         var value by remember { mutableStateOf("") }
         BasicTextField(value,{value=it},singleLine=true,textStyle=TextStyle(color=ink,fontSize=16.sp),
             cursorBrush=SolidColor(Blue),modifier=Modifier.fillMaxWidth().background(paper,Card)
-                .onGloballyPositioned { inputBounds=it.boundsInRoot() },
+                .onGloballyPositioned { boxes[index]=it.boundsInRoot() },
             decorationBox={ field ->
                 Row(Modifier.heightIn(min=56.dp).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
                     val tint=muted
@@ -581,7 +600,7 @@ class StatusActivity : ComponentActivity() {
             else -> null
         }
         if(warning!=null) Label(warning,13,muted,mod=Modifier.padding(horizontal=14.dp,vertical=10.dp))
-        InputTest()
+        InputTest(1)
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
             Label("背景测试，点击可更换图片",13,muted,mod=Modifier.weight(1f))
             Box(Modifier.keepInputFocus().height(44.dp).clickable(enabled=!loadingImage) { updateImage(reset=true) },
@@ -637,7 +656,9 @@ class StatusActivity : ComponentActivity() {
     }
 
     @Composable private fun Screen() {
-        var page by rememberSaveable { mutableIntStateOf(0) }
+        val pager=rememberPagerState { 2 }
+        val scope=rememberCoroutineScope()
+        val page=pager.currentPage
         val homeScroll=rememberScrollState()
         val styleScroll=rememberScrollState()
         val backdrop=rememberCouiBackdrop()
@@ -650,8 +671,8 @@ class StatusActivity : ComponentActivity() {
         LaunchedEffect(page,density,view) {
             var previous=0
             snapshotFlow { imeInsets.getBottom(density) }.collect { bottom ->
-                if(bottom>previous && inputBounds!=Rect.Zero) {
-                    val delta=inputBounds.bottom+bottom+with(density){88.dp.toPx()}-view.height
+                if(bottom>previous && boxes[page]!=Rect.Zero) {
+                    val delta=boxes[page].bottom+bottom+with(density){88.dp.toPx()}-view.height
                     if(delta>0) scroll.scrollBy(delta)
                 }
                 previous=bottom
@@ -674,44 +695,35 @@ class StatusActivity : ComponentActivity() {
         val ready=start!=0L && requested==0L
         val manual=host!=null && diagnosticState == -2 && start==0L && requested==0L
         val focus=LocalFocusManager.current
+        LaunchedEffect(pager.isScrollInProgress) { if(pager.isScrollInProgress) focus.clearFocus() }
         // 只观察外部轻触，不拦截开关操作或页面滚动。
         Box(Modifier.fillMaxSize().pointerInput(focus,page) {
             awaitEachGesture {
                 val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
                 if (keepsFocus(down.position)) return@awaitEachGesture
                 var moved=false
-                var horizontal=false
                 while (true) {
                     val point=awaitPointerEvent(PointerEventPass.Main).changes.singleOrNull() ?: break
-                    val delta=point.position-down.position
-                    if (!moved && delta.getDistance()>viewConfiguration.touchSlop) {
-                        moved=true
-                        if(point.isConsumed || kotlin.math.abs(delta.x)<1.6f*kotlin.math.abs(delta.y)) break
-                        horizontal=true
-                    }
-                    if(horizontal) point.consume()
+                    if ((point.position-down.position).getDistance()>viewConfiguration.touchSlop) moved=true
                     if(!point.pressed) {
                         if(!moved && !keepsFocus(point.position)) focus.clearFocus()
-                        if(horizontal && kotlin.math.abs(delta.x)>56.dp.toPx() &&
-                            ((page==0 && delta.x<0) || (page==1 && delta.x>0))) {
-                            focus.clearFocus()
-                            page=1-page
-                        }
                         break
                     }
                 }
             }
         }.background(pageColor)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),contentAlignment=Alignment.TopCenter) {
-            Column(Modifier.widthIn(max=580.dp).fillMaxSize().couiBackdrop(backdrop)
+            HorizontalPager(state=pager,modifier=Modifier.widthIn(max=580.dp).fillMaxSize().couiBackdrop(backdrop),
+                overscrollEffect=null) { index ->
+            Column(Modifier.fillMaxSize()
                 .background(pageColor)
-                .verticalScroll(scroll,overscrollEffect=null)
+                .verticalScroll(if(index==0) homeScroll else styleScroll,overscrollEffect=null)
                 .padding(start=16.dp,end=16.dp,top=topInset,bottom=90.dp+WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                 Label(getString(R.string.name),25,ink,true,Modifier.padding(start=8.dp,top=10.dp))
                 Label(getString(R.string.description),13,muted,mod=Modifier.padding(start=8.dp,top=5.dp,bottom=15.dp))
-                if (page==1) StylePage(testHeight) else {
+                if (index==1) StylePage(testHeight) else {
                 Panel()
-                InputTest()
+                InputTest(0)
                 Section("模块设置")
                 Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
                     Setting("启用通透材质",enabled) {
@@ -720,7 +732,14 @@ class StatusActivity : ComponentActivity() {
                         refresh()
                     }
                     DividerLine()
-                    Setting("智能圆角适配（Beta）",smart,enabled) {
+                    Setting("强制启用通透材质（Beta）",force,enabled) {
+                        force=it
+                        prefs.edit().putBoolean(Policy.FORCE,it).apply()
+                        refresh()
+                    }
+                    Label("当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。",13,muted,mod=Modifier.padding(bottom=14.dp))
+                    DividerLine()
+                    Setting("智能圆角适配",smart,enabled) {
                         smart=it
                         prefs.edit().putBoolean(Policy.SMART,it).apply()
                         refresh()
@@ -754,6 +773,7 @@ class StatusActivity : ComponentActivity() {
                 LogPanel()
                 }
             }
+            }
             // 绘制阶段读取滚动距离，只模糊状态栏背后的内容，渐隐遮罩限制在离屏层内。
             if(topInset>0.dp) Spacer(Modifier.widthIn(max=580.dp).fillMaxWidth().height(topInset+24.dp)
                 .drawCouiBackdrop(backdrop,shape={RectangleShape},effects={
@@ -766,7 +786,7 @@ class StatusActivity : ComponentActivity() {
                         startY=topInset.toPx()*.85f,endY=size.height),blendMode=BlendMode.DstIn)
                 }))
             if (!WindowInsets.isImeVisible) NavigationBar(modifier=Modifier.align(Alignment.BottomCenter),
-                backdrop=backdrop,items=tabs,selectedIndex=page,onSelection={ focus.clearFocus(); page=it })
+                backdrop=backdrop,items=tabs,selectedIndex=page,onSelection={ focus.clearFocus(); scope.launch { pager.animateScrollToPage(it) } })
             if(picker) ColorPanel()
         }
         if(target!=0L) Dialog(onDismissRequest={target=0}) {

@@ -19,7 +19,7 @@ ns = "{http://schemas.android.com/apk/res/android}"
 assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
 assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
 assert manifest.find("application").get(ns+"description")
-assert apk.get_androidversion_name()=="1.6" and int(apk.get_androidversion_code())==2612172
+assert apk.get_androidversion_name()=="1.7" and int(apk.get_androidversion_code())==2612173
 assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
 assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
 with ZipFile(out) as z:
@@ -46,7 +46,10 @@ with ZipFile(out) as z:
     assert "smart_corners" in strings and "setCornerRadius" in strings
     assert not any("force-stop" in s or s == "su" or "ROOT 权限" in s for s in strings)
     assert {"killProcess", "myPid", "material_enabled", "启用通透材质"} <= set(strings)
-    assert "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。\n可能存在适配问题。" in strings
+    assert {"智能圆角适配","强制启用通透材质（Beta）","force_material"} <= set(strings)
+    assert not {"一键修复","夜间模式","夜间模式未跟随系统，可能影响通透材质。","repair"}.intersection(strings)
+    assert "当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。" in strings
+    assert "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。" in strings
     assert module.get_class("L"+main.replace(".", "/")+";").get_superclassname() == "Lio/github/libxposed/api/XposedModule;"
     assert not any(c.get_name().startswith("Lio/github/libxposed/") for c in module.get_classes())
     calls = [i.get_output() for m in module.get_encoded_methods()

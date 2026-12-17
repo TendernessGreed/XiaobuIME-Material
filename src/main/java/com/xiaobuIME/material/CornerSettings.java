@@ -6,7 +6,8 @@ import android.os.ResultReceiver;
 // 输入法进程冷启动时补发设置。只发送给固定宿主，不使用请求方提供的目标或数据。
 public final class CornerSettings extends BroadcastReceiver {
     static Intent style(Context context,Intent intent,SharedPreferences options) {
-        return Diagnostics.attach(context,intent,options).putExtra(Policy.CUSTOM,options.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT))
+        return Diagnostics.attach(context,intent,options).putExtra(Policy.FORCE,options.getBoolean(Policy.FORCE,false))
+                .putExtra(Policy.CUSTOM,options.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT))
                 .putExtra(Policy.GLOBAL,options.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT))
                 .putExtra(Policy.RGB,options.getInt(Policy.RGB,-1))
                 .putExtra(Policy.ALPHA,options.getInt(Policy.ALPHA,-1))

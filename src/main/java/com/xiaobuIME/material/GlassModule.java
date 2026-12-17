@@ -64,6 +64,7 @@ public final class GlassModule extends XposedModule {
         catch (RuntimeException | LinkageError e) { diag.failure("框架信息",e); }
         SharedPreferences saved=app.getSharedPreferences(Policy.MODULE,0);
         globalStyle=saved.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT);
+        force=saved.getBoolean(Policy.FORCE,false);
         custom=saved.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT);
         rgb=saved.getInt(Policy.RGB,-1);
         alpha=saved.getInt(Policy.ALPHA,-1);
@@ -140,7 +141,8 @@ public final class GlassModule extends XposedModule {
                                 | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
                     } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { diag.failure("应用类型判断",ignored); }
                 }
-                int decision = Policy.decide(enabled, allowed, name, system);
+                int decision = Policy.admission(enabled,force,allowed,name,system);
+                originalGate=allowed;
                 gateAllowed=allowed || decision==Policy.EXTENDED;
                 latest = decision;
                 if(diag.active()) diag.event("INFO","准入 应用类型="+(system==null?"未知":system?"系统":"第三方")
@@ -149,6 +151,7 @@ public final class GlassModule extends XposedModule {
                 if (decision == Policy.EXTENDED) return Boolean.TRUE;
                 return original;
             });
+            installForce(material);
             state = Policy.LOADED;
             diag.event("INFO","材质判断 Hook 成功");
             try {
@@ -343,7 +346,19 @@ public final class GlassModule extends XposedModule {
                 scene(app,(EditorInfo)chain.getArg(0));
                 Object result=chain.proceed();
                 if (old!=radius || name.equals("onStartInputView"))
-                    new Handler(Looper.getMainLooper()).post(()->refresh(app));
+                    new Handler(Looper.getMainLooper()).post(()->{
+                        refresh(app);
+                        if(name.equals("onStartInputView") && material!=null) {
+                            inputSeen=true;
+                            if(diag.active()) try {
+                                Bundle snapshot=new Bundle();
+                                readTheme(snapshot);
+                                inspect(snapshot);
+                            } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
+                                diag.failure("输入时材质诊断",e);
+                            }
+                        }
+                    });
                 return result;
             });
         }
@@ -363,6 +378,95 @@ public final class GlassModule extends XposedModule {
 
     private static boolean isStatic(Method m, Class<?> result) {
         return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == result;
+    }
+
+    private volatile boolean force, inputSeen;
+    private void readTheme(Bundle data) {
+        if(!MaterialConditions.known(material)) return;
+        ClassLoader loader=material.getDeclaringClass().getClassLoader();
+        if(diag.active()) data.putString("night",MaterialConditions.mode(loader));
+        Boolean support=MaterialConditions.support(loader);
+        if(support!=null) data.putBoolean("support",support);
+    }
+    private volatile Boolean originalGate;
+    private final ThreadLocal<Boolean> probing=new ThreadLocal<>();
+    private final ThreadLocal<Boolean> raw=new ThreadLocal<>();
+
+    private boolean forcing() {
+        return enabled && force && raw.get()==null;
+    }
+
+    // 仅限已识别的材质调用链，避免改写输入法其他功能的系统版本判断。
+    private boolean materialCaller() {
+        for(StackTraceElement frame:Thread.currentThread().getStackTrace()) {
+            String owner=frame.getClassName();
+            if(owner.equals("com.oplus.keyboard.base.util.f") ||
+               (owner.equals("com.oplus.keyboard.input.manager.v") && frame.getMethodName().equals("a"))) return true;
+        }
+        return false;
+    }
+
+    private void installForce(Method check) {
+        if(!MaterialConditions.known(check)) return;
+        Class<?> type=check.getDeclaringClass();
+        ClassLoader loader=type.getClassLoader();
+        try {
+            Method sdk=loader.loadClass("com.oplus.dmp.sdk.d").getDeclaredMethod("v");
+            if(isStatic(sdk,int.class)) hook(sdk).setId("material_sdk").intercept(chain->{
+                Object value;
+                try { value=chain.proceed(); }
+                catch(RuntimeException | LinkageError e) {
+                    if(!forcing() || !(materialCaller() || probing.get()!=null)) throw e;
+                    diag.failure("系统版本不可用，按40尝试",e);
+                    return 40;
+                }
+                if(forcing() && (Integer)value<40 && (materialCaller() || probing.get()!=null)) return 40;
+                return value;
+            });
+        } catch(Exception | LinkageError e) { diag.failure("厂商版本适配",e); }
+        try {
+            java.lang.reflect.Field field=type.getDeclaredField("a");
+            field.setAccessible(true);
+            Object live=field.get(null);
+            if(live==null) throw new IllegalStateException("材质开关尚未初始化");
+            Method get=field.getType().getMethod("getValue");
+            hook(get).setId("material_live").intercept(chain->{
+                if(enabled && force && raw.get()==null && chain.getThisObject()==live) return Boolean.TRUE;
+                return chain.proceed();
+            });
+        } catch(Exception | LinkageError e) { diag.failure("材质开关适配",e); }
+        try {
+            Method theme=type.getDeclaredMethod("c");
+            if(isStatic(theme,boolean.class)) hook(theme).setId("material_theme").intercept(chain->{
+                // 总开关开启时只检查主题能力，诊断读取仍走宿主原始判断。
+                if(enabled && raw.get()==null) {
+                    Boolean support=MaterialConditions.support(loader);
+                    if(support!=null) return support;
+                }
+                return chain.proceed();
+            });
+            deoptimize(check);
+        } catch(Exception | LinkageError e) { diag.failure("主题适配",e); }
+    }
+
+    private void inspect(Bundle data) throws ReflectiveOperationException {
+        Boolean current=(Boolean)material.invoke(null);
+        data.putBoolean("material",current);
+        if(!diag.active()) { lastConditions=null; return; }
+        String before;
+        // 查询原生值时暂时跳过本线程的覆盖。f.c 字段是上次放行后实际写入的值。
+        raw.set(true);
+        try { before=MaterialConditions.read(material,originalGate,(Boolean)material.invoke(null)); }
+        finally { raw.remove(); }
+        probing.set(true);
+        String effective;
+        try { effective=MaterialConditions.read(material,gateAllowed,current); } finally { probing.remove(); }
+        String detail="强制="+forcing()+" 夜间模式="+data.getString("night","未知")
+                +" 主题支持="+data.get("support")+" 原生读取（f.c 为当前字段） "+before
+                +" 生效读取 "+effective;
+        data.putString("conditions",detail);
+        if(!detail.equals(lastConditions)) diag.event("INFO",detail);
+        lastConditions=detail;
     }
 
     private final class Monitor extends BroadcastReceiver {
@@ -389,6 +493,7 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean("diagParams",paramsHook);
                 data.putBoolean("diagCheck",material!=null);
                 data.putBoolean("diagConfigured",true);
+                boolean requestedForce=intent.getBooleanExtra(Policy.FORCE,force);
                 boolean next=intent.getBooleanExtra(Policy.SMART,smart);
                 boolean active=intent.getBooleanExtra(Policy.ENABLED,enabled);
                 boolean global=intent.getBooleanExtra(Policy.GLOBAL,globalStyle);
@@ -396,22 +501,25 @@ public final class GlassModule extends XposedModule {
                 int color=Policy.range(intent.getIntExtra(Policy.RGB,rgb),0xffffff);
                 int opacity=Policy.range(intent.getIntExtra(Policy.ALPHA,alpha),100);
                 int amount=Policy.range(intent.getIntExtra(Policy.BLUR,blur),300);
-                if (next!=smart || active!=enabled || use!=custom || global!=globalStyle || color!=rgb || opacity!=alpha || amount!=blur) {
+                if (requestedForce!=force || next!=smart || active!=enabled || use!=custom || global!=globalStyle || color!=rgb || opacity!=alpha || amount!=blur) {
                     custom=use;
                     globalStyle=global;
                     rgb=color;
                     alpha=opacity;
                     blur=amount;
-                    if (active!=enabled) {
+                    if (active!=enabled || requestedForce!=force) {
+                        force=requestedForce;
                         latest=Policy.WAITING;
                         gateAllowed=null;
+                        originalGate=null;
+                        inputSeen=false;
                     }
                     enabled=active;
                     smart=next;
                     context.getSharedPreferences("com.xiaobuIME.material",0).edit()
                             .putBoolean(Policy.GLOBAL,globalStyle).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
                             .putInt(Policy.ALPHA,alpha).putInt(Policy.BLUR,blur)
-                            .putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
+                            .putBoolean(Policy.FORCE,force).putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
                     if(diag.active()) diag.event("INFO","同步设置 总开关="+enabled+" 智能圆角="+smart+" 自定义="+custom
                             +" 全局="+globalStyle+" RGB="+rgb+" 不透明度="+alpha+" 半径="+blur+"（-1 为原生）");
                     refresh(context);
@@ -424,19 +532,12 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean(Policy.SMART,smart);
                 data.putLong("start", android.os.Process.getStartElapsedRealtime());
                 data.putInt("latest", latest);
-                // 只在用户查看时读取宿主当前材质判断，不改写主题或系统开关。
-                if (material!=null && state == Policy.LOADED && latest != Policy.WAITING) {
+                data.putBoolean(Policy.FORCE,force);
+                if(state==Policy.LOADED && material!=null) {
                     try {
-                        Boolean current=(Boolean)material.invoke(null);
-                        data.putBoolean("material", current);
-                        if(diag.active()) {
-                            String detail=MaterialConditions.read(material,gateAllowed,current);
-                            data.putString("conditions",detail);
-                            if(!detail.equals(lastConditions)) diag.event("INFO",detail);
-                            lastConditions=detail;
-                        } else lastConditions=null;
-                    }
-                    catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("材质状态读取",ignored); }
+                        readTheme(data);
+                        if(inputSeen || latest!=Policy.WAITING) inspect(data);
+                    } catch(ReflectiveOperationException | RuntimeException | LinkageError e) { diag.failure("材质状态读取",e); }
                 }
                 reply.send(state, data);
             } catch (RuntimeException ignored) { diag.failure("通信处理",ignored); }

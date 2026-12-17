@@ -26,6 +26,11 @@ final class Policy {
     static final String ENABLED="material_enabled";
     static final String RESTART="com.xiaobuIME.material.RESTART";
     static final boolean SMART_DEFAULT=true;
+    static final String FORCE="force_material";
+    static int admission(boolean enabled, boolean force, boolean allowed, String name, Boolean system) {
+        if(enabled && force && !allowed && name!=null && !name.isEmpty()) return EXTENDED;
+        return decide(enabled,allowed,name,system);
+    }
     static final String SMART="smart_corners";
     static final String MODULE = "com.xiaobuIME.material";
     // 设置页只有测试框，使用独立的圆角对照策略。
