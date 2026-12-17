@@ -407,9 +407,8 @@ class StatusActivity : ComponentActivity() {
         val info=diagnostics?.takeIf { diagnosticState==Policy.LOADED }
         val forced=enabled && force && info?.getBoolean(Policy.FORCE)==true
         val internal=info?.takeIf { it.containsKey("material") }?.getBoolean("material")
-        val warnSkin=enabled && info?.containsKey("support")==true && !info.getBoolean("support")
         val failed=forced && internal==false
-        val warn=warnSkin || failed
+        val warn=failed
         val base=paper
         val cyan=if(dark) Color(0xFF163E53) else Color(0xFFD6F3FF)
         val violet=if(dark) Color(0xFF393556) else Color(0xFFE3DFFF)
@@ -440,7 +439,6 @@ class StatusActivity : ComponentActivity() {
                     .background(if(dark) Color(0xFF422E1F) else Color(0xFFFFF4E5),RoundedCornerShape(15.dp))
                     .padding(12.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     val warning=if(dark) Color(0xFFFFBD70) else Color(0xFF934900)
-                    if(warnSkin) Label("当前主题不支持通透材质，请在小布输入法中切换至默认主题。",13,warning)
                     if(failed) Label("强制启用后通透材质仍未开启，请在「调试」中开启「记录日志」，复现问题后导出日志并反馈。",13,warning)
                 }
             }
@@ -726,25 +724,19 @@ class StatusActivity : ComponentActivity() {
                 InputTest(0)
                 Section("模块设置")
                 Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
-                    Setting("启用通透材质",enabled) {
+                    Setting("启用全局通透材质",enabled) {
                         enabled=it
                         prefs.edit().putBoolean(Policy.ENABLED,it).apply()
                         refresh()
                     }
-                    DividerLine()
-                    Setting("强制启用通透材质（Beta）",force,enabled) {
-                        force=it
-                        prefs.edit().putBoolean(Policy.FORCE,it).apply()
-                        refresh()
-                    }
-                    Label("当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。",13,muted,mod=Modifier.padding(bottom=14.dp))
+                    Label("为全部应用启用原生通透材质。\n移除输入法夜间模式限制及皮肤限制。",13,muted,mod=Modifier.padding(bottom=14.dp))
                     DividerLine()
                     Setting("智能圆角适配",smart,enabled) {
                         smart=it
                         prefs.edit().putBoolean(Policy.SMART,it).apply()
                         refresh()
                     }
-                    Label(when { !enabled -> "开启通透材质后可用。"; smart -> SMART_NOTE; else -> "第三方应用中的全宽键盘统一使用直角。" },
+                    Label(when { !enabled -> "开启全局通透材质后可用。"; smart -> SMART_NOTE; else -> "第三方应用中的全宽键盘统一使用直角。" },
                         13,muted,mod=Modifier.padding(bottom=14.dp))
                     if(status.warning && enabled) Label("当前版本未识别到键盘圆角，暂时沿用原生样式。",13,Amber,mod=Modifier.padding(bottom=12.dp))
                     DividerLine()
@@ -801,4 +793,3 @@ class StatusActivity : ComponentActivity() {
         }
     }
 }
-

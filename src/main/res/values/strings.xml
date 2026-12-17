@@ -1,6 +1,6 @@
 <resources>
     <string name="name">小布输入法通透材质</string>
-    <string name="description">为第三方应用启用小布输入法的原生通透材质。</string>
-    <string name="module_description">为第三方应用启用小布输入法的原生通透材质。\n启用后需强行停止一次小布输入法生效。</string>
+    <string name="description">为全部应用启用小布输入法的原生通透材质。</string>
+    <string name="module_description">为全部应用启用小布输入法的原生通透材质。\n启用后需强行停止一次小布输入法生效。</string>
     <string name="repository_url" translatable="false">https://github.com/TendernessGreed/XiaobuIME-Material</string>
 </resources>
