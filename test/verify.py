@@ -19,16 +19,19 @@ ns = "{http://schemas.android.com/apk/res/android}"
 assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
 assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
 assert manifest.find("application").get(ns+"description")
-assert apk.get_androidversion_name()=="1.4"
+assert apk.get_androidversion_name()=="1.5" and int(apk.get_androidversion_code())==261217
 assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
 assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
 with ZipFile(out) as z:
-    assert z.read(apk.get_app_icon()) == (root/"src/main/res/mipmap-hdpi/shortcut.webp").read_bytes()
+    assert z.read(apk.get_app_icon()) == (root/"src/main/res/mipmap-nodpi/shortcut.png").read_bytes()
     assert z.read("META-INF/xposed/scope.list").decode().split() == ["com.oplus.keyboard"]
     main = z.read("META-INF/xposed/java_init.list").decode().strip()
     dexes=[z.read(n) for n in z.namelist() if n.endswith(".dex")]
     module = DEX(next(d for d in dexes if b"Lcom/xiaobuIME/material/GlassModule;" in d))
     strings = module.get_strings()
+    assert {"小布输入法将使用默认材质。","小布输入法将使用通透材质。","模块运行中"} <= set(strings)
+    assert not {"通透材质已开启","通透材质已关闭"}.intersection(strings)
+    assert {"setMaterialParams","setBlurRadius","自定义样式","不透明度","模糊半径"} <= set(strings)
     assert "最近放行" not in strings
     assert "关闭后，仍可从LSPosed的模块设置进入。" in strings
     assert "桌面图标已隐藏，可从LSPosed的模块设置进入。" in strings
@@ -47,7 +50,7 @@ with ZipFile(out) as z:
     calls = [i.get_output() for m in module.get_encoded_methods()
              if m.get_class_name().startswith("Lcom/xiaobuIME/material/") and m.get_code()
              for i in m.get_instructions() if i.get_name().startswith("invoke")]
-    assert not any(t in i for t in ["getLongVersionCode","getTextBeforeCursor","commitText","ClipboardManager","setBlurRadius"] for i in calls)
+    assert not any(t in i for t in ["getLongVersionCode","getTextBeforeCursor","commitText","ClipboardManager","Lcom/oplus/view/ViewRootManager;->setBlurRadius("] for i in calls)
     for target in ("Lcom/itos/coui/switch/SwitchKt;->Switch","Lcom/itos/coui/button/ButtonKt;->Button"):
         assert any(target in i for i in calls),target
     print("设置页已直接调用 COUI-Kit 开关和按钮")

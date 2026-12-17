@@ -2,7 +2,7 @@
     <permission android:name="com.xiaobuIME.material.STATUS" android:protectionLevel="signature"/>
     <uses-permission android:name="com.xiaobuIME.material.STATUS"/>
     <queries><package android:name="com.oplus.keyboard"/></queries>
-    <application android:enableOnBackInvokedCallback="true" android:label="@string/name" android:description="@string/description"
+    <application android:enableOnBackInvokedCallback="true" android:label="@string/name" android:description="@string/module_description"
         android:icon="@mipmap/shortcut" android:roundIcon="@mipmap/shortcut"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <receiver android:name=".CornerSettings" android:exported="true"/>

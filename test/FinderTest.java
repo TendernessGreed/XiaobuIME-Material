@@ -13,6 +13,8 @@ public final class FinderTest {
         System.out.println(hit.gate + " " + hit.callers + " " + hit.check);
         if (args.length==3) {
             System.out.println("圆角 "+hit.corners+" 边缘 "+hit.edge);
+            if (hit.style==null) throw new AssertionError("样式接口缺失");
+            System.out.println("样式 "+hit.style);
             if (hit.corners==null || hit.edge==null) throw new AssertionError("圆角接口缺失");
         }
         if (args.length==3 && (hit.check==null || !hit.check.name.equals("b")))

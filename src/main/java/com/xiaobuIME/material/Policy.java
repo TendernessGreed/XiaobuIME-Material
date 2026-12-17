@@ -1,6 +1,27 @@
 package com.xiaobuIME.material;
 
 final class Policy {
+    static final String GLOBAL="style_global";
+    // 只控制已启用的材质参数，不改变系统应用的原生材质准入和圆角。
+    static boolean styleTarget(String name, boolean global, boolean thirdParty) {
+        return name!=null && !name.trim().isEmpty() && !HOST.equals(name)
+                && (global || (thirdParty && eligible(name)));
+    }
+    static final String CUSTOM="custom_style", RGB="style_rgb", ALPHA="style_alpha", BLUR="style_radius";
+    static int range(int value,int max) {
+        return value>=0 && value<=max ? value : -1;
+    }
+    // 复制后仅覆写选中的分量，负值表示跟随原生主题。
+    static float[] tint(float[] rgba,int rgb,int alpha) {
+        float[] out=rgba.clone();
+        if (rgb>=0) {
+            out[0]=((rgb>>16)&255)/255f;
+            out[1]=((rgb>>8)&255)/255f;
+            out[2]=(rgb&255)/255f;
+        }
+        if (alpha>=0) out[3]=alpha/100f;
+        return out;
+    }
     static final String ENABLED="material_enabled";
     static final String RESTART="com.xiaobuIME.material.RESTART";
     static final boolean SMART_DEFAULT=true;

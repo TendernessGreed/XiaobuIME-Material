@@ -16,7 +16,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--sign",action="store_true",help="使用本机私钥签名")
 options = parser.parse_args()
 gradle = root/("gradlew.bat" if ext else "gradlew")
-out = build / "XiaobuIME-Material-v1.4-arm64-v8a.apk"
+out = build / "XiaobuIME-Material-v1.5-arm64-v8a.apk"
 def run(*args):
     subprocess.run(list(map(str,args)),check=True)
 
@@ -43,8 +43,8 @@ with tempfile.TemporaryDirectory(dir=build) as work:
         assert z.testzip() is None
         assert {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")} == {"arm64-v8a"}
         assert z.read("META-INF/xposed/scope.list").strip() == b"com.oplus.keyboard"
-        assert any(z.read(n)==Path("src/main/res/mipmap-hdpi/shortcut.webp").read_bytes()
-                   for n in z.namelist() if n.endswith(".webp"))
+        assert any(z.read(n)==Path("src/main/res/mipmap-nodpi/shortcut.png").read_bytes()
+                   for n in z.namelist() if n.endswith(".png"))
         dex = b"".join(z.read(n) for n in z.namelist() if n.endswith(".dex"))
         for name in ("com/xiaobuIME/material/GlassModule","com/xiaobuIME/material/StatusActivity",
                      "com/itos/coui/switch/SwitchKt","com/itos/coui/button/ButtonKt"):

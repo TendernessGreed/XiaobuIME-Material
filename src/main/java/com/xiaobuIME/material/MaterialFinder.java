@@ -29,13 +29,14 @@ final class MaterialFinder {
     }
 
     static final class Match {
-        Ref corners, edge;
+        Ref corners, edge, style;
         final Ref gate, check;
         final List<Ref> callers;
         Match(Ref g, Ref c, List<Ref> list) { gate=g; check=c; callers=list; }
     }
 
     private static final class Index {
+        final Set<Ref> styles = new HashSet<>();
         final Set<Ref> corners = new HashSet<>();
         final Map<Ref,Ref> edges = new HashMap<>();
         final Map<Ref,Integer> gates = new HashMap<>();
@@ -66,6 +67,12 @@ final class MaterialFinder {
             Match result=new Match(match, readers.size()==1 ? readers.iterator().next() : null, list);
             if (corners.size()==1) result.corners=corners.iterator().next();
             result.edge=edges.get(result.corners);
+            if (result.corners!=null) {
+                for (Ref style:styles) if (style.owner.equals(result.corners.owner)) {
+                    if (result.style!=null) { result.style=null; break; }
+                    result.style=style;
+                }
+            }
             return result;
         }
     }
@@ -160,30 +167,36 @@ final class MaterialFinder {
     // 指令长度以 16 位代码单元计，避免把常量操作数或 switch 数据当作指令。
     private void inspectCorners(Index index,int id,int code) {
         int p=code+16,end=p+2*i32(code+12);
-        boolean root=false,keyboard=false;
+        boolean root=false,keyboard=false,params=false,radius=false,drawable=false;
         Ref edge=null;
         while (p<end) {
             int op=u8(p), size=width(p);
             if (size<1 || size>(end-p)/2) return;
             if (op==0x76 && u8(p+1)==7) {
                 int target=methods+8*u16(p+2);
-                int params=i32(protos+12*u16(target+2)+8);
-                if (params!=0 && i32(params)==6 && "<init>".equals(str(i32(target+4)))
-                        && "Landroid/view/ViewGroup;".equals(type(u16(params+4)))
-                        && "Z".equals(type(u16(params+6)))) {
+                int parameterList=i32(protos+12*u16(target+2)+8);
+                if (parameterList!=0 && i32(parameterList)==6 && "<init>".equals(str(i32(target+4)))
+                        && "Landroid/view/ViewGroup;".equals(type(u16(parameterList+4)))
+                        && "Z".equals(type(u16(parameterList+6)))) {
                     boolean floats=true;
-                    for (int k=0;k<4;k++) floats &= "F".equals(type(u16(params+8+k*2)));
+                    for (int k=0;k<4;k++) floats &= "F".equals(type(u16(parameterList+8+k*2)));
                     if (floats) edge=ref(u16(p+2),"(Landroid/view/ViewGroup;ZFFFF)V");
                 }
             }
             if (op==0x6e || op==0x74) {
                 int target=methods+8*u16(p+2);
                 String name=str(i32(target+4));
+                if ("Lcom/oplus/view/ViewRootManager;".equals(type(u16(target)))) {
+                    params |= name.equals("setBlurParams");
+                    radius |= name.equals("setBlurRadius");
+                    drawable |= name.equals("getBackgroundBlurDrawable");
+                }
                 if ("setCornerRadius".equals(name) && "Lcom/oplus/view/ViewRootManager;".equals(type(u16(target)))) root=true;
                 if ("getKbBackgroundView".equals(name) || name.startsWith("getBlurDelegateKbLayout")) keyboard=true;
             }
             p+=size*2;
         }
+        if (params && radius && drawable) index.styles.add(ref(id,"()V"));
         if (root && keyboard) {
             Ref writer=ref(id,"()V");
             index.corners.add(writer);

@@ -2,9 +2,9 @@ XiaobuIME-Material · 第三方声明
 
 本项目自有源码采用 GPL-3.0-only，见 LICENSE。以下资源及第三方组件保留各自的版权与许可。
 
-小布输入法原图标
-src/main/res/mipmap-hdpi/shortcut.webp
-项目维护者已获得原图标再分发授权。图标版权归原权利人所有，不适用本项目源码的 GPL 许可。此声明不授予其他用途的额外许可。
+应用图标
+src/main/res/mipmap-nodpi/shortcut.png
+应用图标由项目维护者提供，源码的 GPL 许可不涵盖该图标。
 
 COUI-Kit 17.0.1 · io.github.itoseo:coui
 使用未修改的上游库。上游自有代码采用 MPL-2.0，第三方资源另有声明。
