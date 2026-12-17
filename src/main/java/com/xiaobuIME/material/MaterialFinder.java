@@ -29,10 +29,23 @@ final class MaterialFinder {
         public int hashCode() { return toString().hashCode(); }
     }
 
+    static final class FieldRef {
+        final String owner, name, type;
+        FieldRef(String type, String name, String descriptor) {
+            this.owner=type.replace('/','.'); this.name=name; this.type=descriptor;
+        }
+        public String toString() { return owner+"#"+name+":"+type; }
+        public boolean equals(Object other) {
+            return other instanceof FieldRef && toString().equals(other.toString());
+        }
+        public int hashCode() { return toString().hashCode(); }
+    }
+
     static final class Match {
         Ref corners, edge, style;
         final Ref gate, check;
         final List<Ref> callers;
+        final List<FieldRef> allowlists = new ArrayList<>();
         Match(Ref g, Ref c, List<Ref> list) { gate=g; check=c; callers=list; }
     }
 
@@ -45,6 +58,7 @@ final class MaterialFinder {
         final Map<Ref,Set<Ref>> callers = new HashMap<>();
         final Set<Ref> blur = new HashSet<>(), theme = new HashSet<>();
         final Map<Ref,Set<Ref>> checks = new HashMap<>();
+        final Set<FieldRef> allowlists = new LinkedHashSet<>();
 
         Match finish() {
             Ref match = null;
@@ -67,6 +81,7 @@ final class MaterialFinder {
             for (Ref reader : checks.keySet()) for (Ref t : theme)
                 if (reader.owner.equals(t.owner) && checks.get(reader).contains(t)) readers.add(reader);
             Match result=new Match(match, readers.size()==1 ? readers.iterator().next() : null, list);
+            result.allowlists.addAll(allowlists);
             if (corners.size()==1) result.corners=corners.iterator().next();
             result.edge=edges.get(result.corners);
             if (result.corners!=null) {
@@ -99,7 +114,7 @@ final class MaterialFinder {
         }
         if(report!=null) report.append("DEX 候选：准入=").append(index.gates.size())
                 .append(" 状态=").append(index.checks.size()).append(" 背景=").append(index.corners.size())
-                .append(" 样式=").append(index.styles.size())
+                .append(" 样式=").append(index.styles.size()).append(" 原生名单字段=").append(index.allowlists)
                 .append("\nbgKeyboardBlur 工厂候选=").append(index.factories.size())
                 .append(index.factories.size()==1?" "+index.factories.iterator().next():"");
         return index.finish();
@@ -241,6 +256,8 @@ final class MaterialFinder {
         int p=code+16, end=p+2*i32(code+12);
         if (end<p || end>data.length) throw new IllegalArgumentException("DEX 方法长度异常");
         boolean gate=GATE.equals(desc), query="()Z".equals(desc);
+        boolean allowlistMethod=APPLY.equals(desc), allowlistLogA=false, allowlistLogB=false;
+        Set<FieldRef> staticFields=null;
         boolean pkg=false, blur=false, key=false, mode=false, flag=false, value=false;
         int score=0;
         Set<Ref> calls=null;
@@ -252,11 +269,19 @@ final class MaterialFinder {
                 if ("bgKeyboardBlur".equals(s) && desc.endsWith(PARAM)) index.factories.add(ref(id,desc));
                 if (gate && MARKERS.contains(s)) score++;
                 if (s.contains("applyBlurEnable") || s.contains("set blurAppEnable") || s.contains("blur UI refresh")) blur=true;
+                if (allowlistMethod) {
+                    if ("applyBlurEnable pkg=".equals(s)) allowlistLogA=true;
+                    if (" blurApp=".equals(s)) allowlistLogB=true;
+                }
                 if (s.equals("key_day_night_mode")) key=true;
                 if (s.equals("MODE_FOLLOW_SYS")) mode=true;
             } else if (gate && op==0x54) {
                 int field=fields+8*u16(p+2);
                 if ("packageName".equals(str(i32(field+4))) && EDITOR.equals(type(u16(field)))) pkg=true;
+            } else if (allowlistMethod && op==0x62) {
+                int field=fields+8*u16(p+2);
+                if (staticFields==null) staticFields=new LinkedHashSet<>();
+                staticFields.add(new FieldRef(type(u16(field)),str(i32(field+4)),type(u16(field+2))));
             } else if ((op>=0x6e && op<=0x72) || (op>=0x74 && op<=0x78)) {
                 int target=u16(p+2);
                 if (query && "getValue".equals(str(i32(methods+8*target+4)))) value=true;
@@ -270,6 +295,7 @@ final class MaterialFinder {
         }
         if (gate && pkg) index.gates.put(ref(id,desc),score);
         if (query && key && mode) index.theme.add(ref(id,desc));
+        if (allowlistMethod && allowlistLogA && allowlistLogB && staticFields!=null) index.allowlists.addAll(staticFields);
         if (calls==null) return;
         Ref site=ref(id,desc);
         if (query) {

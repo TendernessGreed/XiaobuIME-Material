@@ -14,7 +14,7 @@
 
 | 项目 | 当前配置 |
 | --- | --- |
-| 版本基线 | V1.7，versionCode 为 2612173 |
+| 版本基线 | V1.8-dsh，versionCode 为 2612175 |
 | 模块包名 | `com.xiaobuIME.material`，注意大小写 |
 | 宿主与静态作用域 | 仅 `com.oplus.keyboard` |
 | Android | minSdk 34、targetSdk 35、compileSdk 37.1，仅 arm64-v8a |
@@ -72,11 +72,11 @@ python test/compat.py "/path/to/keyboard.apk"
 
 ### 实机回归
 
-仅在用户授权的测试设备上执行。先确认目标设备与签名。签名不一致时不要擅自卸载已有应用。以下为 V1.7 示例，多台设备时用 `adb -s <设备序列号>` 指定设备。
+仅在用户授权的测试设备上执行。先确认目标设备与签名。签名不一致时不要擅自卸载已有应用。以下为 V1.8-dsh 示例，多台设备时用 `adb -s <设备序列号>` 指定设备。
 
 ```sh
 adb devices
-adb install -r build/XiaobuIME-Material-v1.7-arm64-v8a.apk
+adb install -r build/XiaobuIME-Material-v1.8-dsh-arm64-v8a.apk
 adb shell am start -n com.xiaobuIME.material/.StatusActivity
 ```
 
@@ -90,7 +90,7 @@ adb shell am start -n com.xiaobuIME.material/.StatusActivity
 ## 6. 开发规则与行为边界
 
 - 沿用 Java Hook、Kotlin Compose 和 COUI 界面分工。使用 UTF-8，新增注释默认中文，解释兼容性原因和失败回退。PowerShell 搜索优先使用 `Get-ChildItem` 和 `Select-String`。
-- 「启用全局通透材质」默认开启，关闭时保留宿主原生行为。开启后在已识别接口上同时解除夜间模式与主题/皮肤限制，不再区分系统、第三方应用或普通模式的包名排除名单；在材质调用链中将低于 40 的 Oplus SDK 数值按 40 继续，并将指定内部材质状态对象视为开启。原始诊断读取仍显示宿主原值。不修改夜间偏好、主题设置或系统全局设置，也不保证补足设备缺失的渲染能力。
+- 「启用全局通透材质」默认开启，关闭时保留宿主原生行为。开启后在已识别接口上同时解除夜间模式与主题/皮肤限制，不再区分系统、第三方应用或普通模式的包名排除名单；在材质调用链中将低于 40 的 Oplus SDK 数值按 40 继续，并将指定内部材质状态对象视为开启。若按日志特征找到含既定包名的宿主静态 Collection，会在准入前及 `onStartInput`、`onStartInputView` 中将当前包名加入宿主内存名单；关闭时移除模块追加的项，不可用或写入失败时只记录诊断并保留准入覆盖。原始诊断读取仍显示宿主原值。不修改夜间偏好、主题设置或系统全局设置，也不保证补足设备缺失的渲染能力。
 - 不要将「全局生效」与「启用全局通透材质」混用，前者只决定自定义样式的覆盖范围。智能圆角与自定义样式的范围仍按原规则处理。
 - 智能圆角、自定义样式和全局生效默认开启。新增设置时核对 UI、持久化、冷启动同步、运行时同步、宿主读取和测试。保留已有用户选择。
 - 不按宿主版本号硬性放行。遇到混淆变化、反射失败或特征冲突时，保留原生路径并记录必要诊断。未知状态与明确失败分开处理。避免在按键热路径扫描 DEX 或执行阻塞 I/O。

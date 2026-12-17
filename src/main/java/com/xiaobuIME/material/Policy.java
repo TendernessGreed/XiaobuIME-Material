@@ -25,12 +25,18 @@ final class Policy {
     }
     static final String ENABLED="material_enabled";
     static final boolean ENABLED_DEFAULT=true;
+    static final java.util.List<String> ALLOWLIST_MARKERS=java.util.Arrays.asList(
+            "com.heytap.quicksearchbox","com.android.settings","com.android.contacts");
     static final String RESTART="com.xiaobuIME.material.RESTART";
     static final boolean SMART_DEFAULT=true;
     // 单一开关合并原强制范围的准入策略，不再按应用来源或包名白名单筛选。
-    static int admission(boolean enabled, boolean allowed, String name) {
-        if(enabled && !allowed && name!=null && !name.trim().isEmpty()) return EXTENDED;
+    static int admission(boolean enabled, Boolean original, String name) {
+        if(enabled && Boolean.FALSE.equals(original) && packageName(name)) return EXTENDED;
         return ORIGINAL;
+    }
+    static boolean packageName(String name) { return name!=null && !name.trim().isEmpty(); }
+    static boolean isNativeAllowlist(java.util.Collection<?> list) {
+        return list!=null && list.containsAll(ALLOWLIST_MARKERS);
     }
     // 诊断读取宿主原值时跳过覆盖；关闭总开关时所有材质条件保持原样。
     static boolean materialOverride(boolean enabled, boolean readingRaw) { return enabled && !readingRaw; }

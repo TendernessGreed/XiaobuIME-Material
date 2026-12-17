@@ -18,6 +18,19 @@ public final class PolicyTest {
                 throw new AssertionError("无效包名不应被放行");
             admissionCases++;
         }
+        if (Policy.admission(true,null,"com.demo")!=Policy.ORIGINAL
+                || Policy.admission(false,null,"com.demo")!=Policy.ORIGINAL)
+            throw new AssertionError("宿主原结果不是 Boolean.FALSE 时应沿用原结果");
+        java.util.Set<String> allowlist=new java.util.HashSet<>(Policy.ALLOWLIST_MARKERS);
+        if (!Policy.isNativeAllowlist(allowlist) || !Policy.packageName("com.demo")
+                || Policy.packageName(null) || Policy.packageName(" \t"))
+            throw new AssertionError("原生模糊应用名单识别错误");
+        for (String name : new String[]{"com.heytap.quicksearchbox","com.android.settings","com.android.contacts"}) {
+            java.util.Set<String> missing=new java.util.HashSet<>(Policy.ALLOWLIST_MARKERS);
+            missing.remove(name);
+            if (Policy.isNativeAllowlist(missing)) throw new AssertionError("原生模糊应用名单缺少 "+name+" 时不应匹配");
+        }
+        if (Policy.isNativeAllowlist(null)) throw new AssertionError("原生模糊应用名单不应为空");
         if (!Policy.materialOverride(true,false) || Policy.materialOverride(true,true)
                 || Policy.materialOverride(false,false) || Policy.materialOverride(false,true))
             throw new AssertionError("全局覆盖开关或原生诊断读取错误");
@@ -66,6 +79,6 @@ public final class PolicyTest {
             || !java.util.Arrays.equals(origin,new float[]{0.25f,0.5f,1f,0.6f})
             || Policy.range(301,300)!=-1 || Policy.range(300,300)!=300 || Policy.range(-2,100)!=-1)
             throw new AssertionError("材质颜色、透明度或参数范围错误");
-        System.out.println("PASS: " + admissionCases + " admission + 10 override/SDK + 8 restart + 160 corner + 8 style checks");
+        System.out.println("PASS: " + admissionCases + " admission + allowlist + 10 override/SDK + 8 restart + 160 corner + 8 style checks");
     }
 }

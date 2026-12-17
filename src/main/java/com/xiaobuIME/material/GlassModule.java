@@ -9,8 +9,15 @@ import android.inputmethodservice.InputMethodService;
 import android.view.ViewGroup;
 import android.text.InputType;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import io.github.libxposed.api.XposedModule;
 
 public final class GlassModule extends XposedModule {
@@ -23,6 +30,10 @@ public final class GlassModule extends XposedModule {
     private final ThreadLocal<Integer> drawing=new ThreadLocal<>();
     private static final String TAG = "XiaobuMaterial";
     private volatile int state = Policy.SCANNING;
+    private volatile Collection<String> nativeAllowlist;
+    private volatile Set<String> nativeAllowlistBaseline=Collections.emptySet();
+    private final Set<String> addedToAllowlist=new HashSet<>();
+    private volatile String allowlistStatus="未检查";
 
     private final Diagnostics diag=new Diagnostics();
     private volatile boolean paramsHook, edgeHook;
@@ -95,7 +106,7 @@ public final class GlassModule extends XposedModule {
             MaterialFinder.Match found = MaterialFinder.findWithReport(report,files.toArray(new String[0]));
             if(found!=null) report.append("\n准入=").append(found.gate).append("\n状态=").append(found.check)
                     .append("\n键盘背景=").append(found.corners).append("\n轮廓=").append(found.edge)
-                    .append("\n材质写入=").append(found.style);
+                    .append("\n材质写入=").append(found.style).append("\n原生名单候选=").append(found.allowlists);
             diag.hooks=report.toString();
             diag.event("INFO",diag.hooks);
             if (found == null) {
@@ -106,6 +117,7 @@ public final class GlassModule extends XposedModule {
             Method gate=loader.loadClass(found.gate.owner).getDeclaredMethod(found.gate.name, EditorInfo.class);
             if (gate.getReturnType()!=boolean.class) throw new NoSuchMethodException();
             gate.setAccessible(true);
+            findNativeAllowlist(loader,found.allowlists);
             // 读状态的接口和主功能独立，缺少前者时仍可扩展材质。
             if (found.check!=null) {
                 try {
@@ -126,18 +138,19 @@ public final class GlassModule extends XposedModule {
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("调用点反优化",ignored); }
             }
             hook(gate).setId("xiaobu_material_app").intercept(chain -> {
-                Object original = chain.proceed();
-                if (!enabled && !diag.active()) return original;
                 EditorInfo editor = (EditorInfo) chain.getArg(0);
                 String name = editor == null ? null : editor.packageName;
-                boolean allowed = Boolean.TRUE.equals(original);
+                if (enabled) addNativeAllowlist(name);
+                Object original = chain.proceed();
+                if (!enabled && !diag.active()) return original;
+                Boolean allowed = original instanceof Boolean ? (Boolean) original : null;
                 int decision = Policy.admission(enabled,allowed,name);
-                originalGate=allowed;
-                gateAllowed=allowed || decision==Policy.EXTENDED;
+                originalGate=Boolean.TRUE.equals(allowed);
+                gateAllowed=originalGate || decision==Policy.EXTENDED;
                 latest = decision;
                 if(diag.active()) diag.event("INFO","准入 总开关="+enabled+" 原生允许="+allowed
                         +" 模块放行="+(decision==Policy.EXTENDED)
-                        +" 最终允许="+(allowed || decision==Policy.EXTENDED)+" 决策码="+decision);
+                        +" 最终允许="+(originalGate || decision==Policy.EXTENDED)+" 决策码="+decision);
                 if (decision == Policy.EXTENDED) return Boolean.TRUE;
                 return original;
             });
@@ -285,11 +298,112 @@ public final class GlassModule extends XposedModule {
         new Handler(Looper.getMainLooper()).post(()->refresh(app));
     }
 
+    // 优先使用 DEX 定位到的宿主静态集合；值、包名标记或可写性任一不符时只记录并保留准入覆盖。
+    private void findNativeAllowlist(ClassLoader loader,List<MaterialFinder.FieldRef> candidates) {
+        allowlistStatus="未找到可修改的原生名单";
+        for(MaterialFinder.FieldRef ref:candidates) {
+            try {
+                Field field=loader.loadClass(ref.owner).getDeclaredField(ref.name);
+                if(!Modifier.isStatic(field.getModifiers())) continue;
+                Class<?> declared=field.getType();
+                if(declared!=Object.class && !Collection.class.isAssignableFrom(declared) && !Iterable.class.isAssignableFrom(declared)) continue;
+                field.setAccessible(true);
+                Object value=field.get(null);
+                if(!(value instanceof Collection)) continue;
+                Collection<?> checked=(Collection<?>)value;
+                boolean matches;
+                synchronized(checked) { matches=Policy.isNativeAllowlist(checked); }
+                if(!matches) continue;
+                @SuppressWarnings("unchecked")
+                Collection<String> list=(Collection<String>)value;
+                Set<String> baseline;
+                synchronized(list) {
+                    baseline=new HashSet<>(list);
+                    addedToAllowlist.clear();
+                    nativeAllowlistBaseline=baseline;
+                    nativeAllowlist=list;
+                }
+                allowlistStatus="已接入 "+ref;
+                diag.event("INFO","宿主原生模糊应用名单已接入 "+ref);
+                return;
+            } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
+                allowlistStatus="读取候选失败 "+ref;
+                diag.failure("宿主原生模糊应用名单",e);
+            }
+        }
+        diag.event("WARN","LSP 未定位到宿主原生模糊应用名单，保留准入覆盖");
+    }
+
+    private void addNativeAllowlist(String name) {
+        Collection<String> list=nativeAllowlist;
+        if(!enabled || list==null || !Policy.packageName(name)) return;
+        boolean added=false;
+        try {
+            synchronized(list) {
+                if(!enabled || list!=nativeAllowlist || list.contains(name) || nativeAllowlistBaseline.contains(name)) return;
+                added=list.add(name);
+                if(added) addedToAllowlist.add(name);
+            }
+        } catch(RuntimeException | LinkageError e) {
+            nativeAllowlist=null;
+            allowlistStatus="写入失败，后续不再修改";
+            diag.failure("写入宿主原生模糊应用名单",e);
+            return;
+        }
+        if(added) diag.event("INFO","已加入宿主原生模糊应用名单");
+    }
+
+    private void removeAddedAllowlist() {
+        Collection<String> list=nativeAllowlist;
+        if(list==null || addedToAllowlist.isEmpty()) return;
+        try {
+            synchronized(list) {
+                for(String name:new ArrayList<>(addedToAllowlist))
+                    if(!nativeAllowlistBaseline.contains(name)) list.remove(name);
+                addedToAllowlist.clear();
+            }
+        } catch(RuntimeException | LinkageError e) {
+            nativeAllowlist=null;
+            allowlistStatus="移除失败，后续不再修改";
+            diag.failure("移除宿主原生模糊应用名单",e);
+        }
+    }
+
     private void installCorners(Context app,ClassLoader loader,MaterialFinder.Match match)
             throws ReflectiveOperationException {
         InputMethodService service=ime.get();
+        if(service!=null) {
+            for (String name:new String[]{"onStartInput","onStartInputView"}) {
+                Method start=service.getClass().getMethod(name,EditorInfo.class,boolean.class);
+                hook(start).setId("xiaobu_lifecycle_"+name).intercept(chain -> {
+                    EditorInfo editor=(EditorInfo)chain.getArg(0);
+                    addNativeAllowlist(editor==null?null:editor.packageName);
+                    if(match.corners==null) return chain.proceed();
+                    if(diag.active()) diag.event("INFO","输入服务 "+name);
+                    int old=radius;
+                    scene(app,editor);
+                    Object result=chain.proceed();
+                    if (old!=radius || name.equals("onStartInputView"))
+                        new Handler(Looper.getMainLooper()).post(()->{
+                            refresh(app);
+                            if(name.equals("onStartInputView") && material!=null) {
+                                inputSeen=true;
+                                if(diag.active()) try {
+                                    Bundle snapshot=new Bundle();
+                                    readTheme(snapshot);
+                                    inspect(snapshot);
+                                } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
+                                    diag.failure("输入时材质诊断",e);
+                                }
+                            }
+                        });
+                    return result;
+                });
+            }
+        }
         if (match.corners==null || service==null) {
-            diag.error="LSP 未定位到唯一键盘背景，保留原生圆角"; diag.event("WARN",diag.error); log(Log.WARN,TAG,"未定位到唯一键盘背景，保留原生圆角");
+            diag.error=match.corners==null?"LSP 未定位到唯一键盘背景，保留原生圆角":"LSP 未取得输入法服务，保留原生圆角";
+            diag.event("WARN",diag.error); log(Log.WARN,TAG,diag.error);
             return;
         }
         Method m=loader.loadClass(match.corners.owner).getDeclaredMethod(match.corners.name);
@@ -327,30 +441,6 @@ public final class GlassModule extends XposedModule {
                 return result;
             });
             edgeHook=true;
-        }
-        for (String name:new String[]{"onStartInput","onStartInputView"}) {
-            Method start=service.getClass().getMethod(name,EditorInfo.class,boolean.class);
-            hook(start).setId("xiaobu_corner_"+name).intercept(chain -> {
-                if(diag.active()) diag.event("INFO","输入服务 "+name);
-                int old=radius;
-                scene(app,(EditorInfo)chain.getArg(0));
-                Object result=chain.proceed();
-                if (old!=radius || name.equals("onStartInputView"))
-                    new Handler(Looper.getMainLooper()).post(()->{
-                        refresh(app);
-                        if(name.equals("onStartInputView") && material!=null) {
-                            inputSeen=true;
-                            if(diag.active()) try {
-                                Bundle snapshot=new Bundle();
-                                readTheme(snapshot);
-                                inspect(snapshot);
-                            } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
-                                diag.failure("输入时材质诊断",e);
-                            }
-                        }
-                    });
-                return result;
-            });
         }
         try { deoptimize(m); } catch (RuntimeException ignored) { diag.failure("圆角反优化",ignored); }
         hook(m).setId("xiaobu_corner_background").intercept(chain -> {
@@ -501,6 +591,7 @@ public final class GlassModule extends XposedModule {
                         inputSeen=false;
                     }
                     enabled=active;
+                    if(!enabled) removeAddedAllowlist();
                     smart=next;
                     context.getSharedPreferences("com.xiaobuIME.material",0).edit()
                             .putBoolean(Policy.GLOBAL,globalStyle).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
@@ -518,6 +609,7 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean(Policy.SMART,smart);
                 data.putLong("start", android.os.Process.getStartElapsedRealtime());
                 data.putInt("latest", latest);
+                data.putString("allowlist", allowlistStatus);
                 if(state==Policy.LOADED && material!=null) {
                     try {
                         readTheme(data);

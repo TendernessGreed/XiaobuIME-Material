@@ -16,7 +16,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--sign",action="store_true",help="使用本机私钥签名")
 options = parser.parse_args()
 gradle = root/("gradlew.bat" if ext else "gradlew")
-out = build / "XiaobuIME-Material-v1.7-arm64-v8a.apk"
+out = build / "XiaobuIME-Material-v1.8-dsh-arm64-v8a.apk"
 def run(*args):
     subprocess.run(list(map(str,args)),check=True)
 

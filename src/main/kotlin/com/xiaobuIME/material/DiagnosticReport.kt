@@ -80,6 +80,7 @@ internal fun Context.diagnosticReport(data:Bundle?,state:Int):String=buildString
         Policy.EXTENDED->"模块放行";Policy.ORIGINAL->"沿用原判";else->"尚未判断"
     })
     appendLine("输入法内部材质开启："+data.flagAt("material")+"（无法确认最终屏幕渲染）")
+    appendLine("宿主原生模糊应用名单："+(data?.getString("allowlist") ?: "尚未检查"))
     data?.getString("diagError")?.takeIf { it.isNotBlank() }?.let { appendLine("最近异常：$it") }
     appendLine("\n【当前配置】")
     appendLine("启用全局通透材质=${prefs.getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT)}  智能圆角=${prefs.getBoolean(Policy.SMART,true)}")

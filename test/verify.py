@@ -19,7 +19,7 @@ ns = "{http://schemas.android.com/apk/res/android}"
 assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
 assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
 assert manifest.find("application").get(ns+"description")
-assert apk.get_androidversion_name()=="1.7" and int(apk.get_androidversion_code())==2612173
+assert apk.get_androidversion_name()=="1.8-dsh" and int(apk.get_androidversion_code())==2612175
 assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
 assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
 with ZipFile(out) as z:
@@ -48,6 +48,8 @@ with ZipFile(out) as z:
     assert {"killProcess", "myPid", "material_enabled", "启用全局通透材质","开启全局通透材质后可用。"} <= set(strings)
     assert {"智能圆角适配","为全部应用启用原生通透材质。\n移除输入法夜间模式限制及皮肤限制。"} <= set(strings)
     assert {"material_sdk","material_live","material_theme"} <= set(strings)
+    assert {"applyBlurEnable pkg="," blurApp=","com.heytap.quicksearchbox","com.android.settings","com.android.contacts",
+            "已加入宿主原生模糊应用名单","宿主原生模糊应用名单："} <= set(strings)
     assert not {"一键修复","强制启用通透材质（Beta）","force_material","强制启用",
                 "启用通透材质","当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。",
                 "当前主题不支持通透材质，请在小布输入法中切换至默认主题。",
