@@ -26,7 +26,7 @@ final class Policy {
     static final String ENABLED="material_enabled";
     static final boolean ENABLED_DEFAULT=true;
     static final java.util.List<String> ALLOWLIST_MARKERS=java.util.Arrays.asList(
-            "com.heytap.quicksearchbox","com.android.settings","com.android.contacts");
+            "com.heytap.quicksearchbox","com.android.contacts");
     static final String RESTART="com.xiaobuIME.material.RESTART";
     static final boolean SMART_DEFAULT=true;
     // 单一开关合并原强制范围的准入策略，不再按应用来源或包名白名单筛选。

@@ -6,7 +6,7 @@
 - 开启后不再区分系统应用、第三方应用或普通模式的包名排除名单，全部应用均按全局材质策略处理准入。
 - 在已识别接口上同时解除小布输入法的夜间模式和主题/皮肤限制，并移除首页的主题/皮肤不兼容提示。
 - 日志继续记录原生与生效的 Oplus SDK 数值；低于 40 时在材质调用链中按 40 继续，并将已识别的内部材质状态视为开启。
-- 新增宿主原生模糊应用名单修改：按日志特征定位对应方法及其静态字段，校验为至少包含 `com.heytap.quicksearchbox`、`com.android.settings`、`com.android.contacts` 中任一包名的 `Collection` 后，在准入前和 `onStartInput`、`onStartInputView` 补加当前包名；关闭总开关时移除模块追加的名单项。无法定位或写入失败时保留准入覆盖并记录诊断。
+- 新增宿主原生模糊应用名单修改：按日志特征定位对应方法及其静态字段，校验为至少包含 `com.heytap.quicksearchbox`、`com.android.contacts` 中任一包名的 `Collection` 后，在准入前和 `onStartInput`、`onStartInputView` 补加当前包名；关闭总开关时移除模块追加的名单项。无法定位或写入失败时保留准入覆盖并记录诊断。
 
 ## V1.7 · 2612173
 

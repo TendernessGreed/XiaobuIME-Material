@@ -32,7 +32,8 @@ public final class PolicyTest {
             if (!Policy.isNativeAllowlist(single)) throw new AssertionError("原生模糊应用名单应接受任一基准包名: "+name);
         }
         if (Policy.isNativeAllowlist(null) || Policy.isNativeAllowlist(new java.util.HashSet<String>())
-                || Policy.isNativeAllowlist(java.util.Arrays.asList("com.example.unrelated")))
+                || Policy.isNativeAllowlist(java.util.Arrays.asList("com.example.unrelated"))
+                || Policy.isNativeAllowlist(java.util.Arrays.asList("com.android.settings")))
             throw new AssertionError("缺少基准包名的集合不应匹配");
         if (!Policy.materialOverride(true,false) || Policy.materialOverride(true,true)
                 || Policy.materialOverride(false,false) || Policy.materialOverride(false,true))
