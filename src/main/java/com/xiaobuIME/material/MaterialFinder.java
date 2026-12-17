@@ -7,6 +7,7 @@ import java.util.zip.*;
 
 // 根据宿主 DEX 中的签名、字段、调用关系识别材质判断，不依赖混淆后的类名。
 final class MaterialFinder {
+    private static final String PARAM="Lcom/oplus/graphics/OplusBlurParam;";
     private static final String EDITOR = "Landroid/view/inputmethod/EditorInfo;";
     private static final String GATE = "(" + EDITOR + ")Z";
     private static final String APPLY = "(" + EDITOR + "Z)V";
@@ -36,6 +37,7 @@ final class MaterialFinder {
     }
 
     private static final class Index {
+        final Set<Ref> factories = new HashSet<>();
         final Set<Ref> styles = new HashSet<>();
         final Set<Ref> corners = new HashSet<>();
         final Map<Ref,Ref> edges = new HashMap<>();
@@ -78,6 +80,9 @@ final class MaterialFinder {
     }
 
     static Match find(String... paths) throws IOException {
+        return findWithReport(null,paths);
+    }
+    static Match findWithReport(StringBuilder report,String... paths) throws IOException {
         Index index = new Index();
         for (String path : paths) try (ZipFile zip = new ZipFile(path)) {
             Enumeration<? extends ZipEntry> files = zip.entries();
@@ -92,6 +97,11 @@ final class MaterialFinder {
                 new MaterialFinder(bytes).scan(index);
             }
         }
+        if(report!=null) report.append("DEX 候选：准入=").append(index.gates.size())
+                .append(" 状态=").append(index.checks.size()).append(" 背景=").append(index.corners.size())
+                .append(" 样式=").append(index.styles.size())
+                .append("\nbgKeyboardBlur 工厂候选=").append(index.factories.size())
+                .append(index.factories.size()==1?" "+index.factories.iterator().next():"");
         return index.finish();
     }
 
@@ -134,6 +144,7 @@ final class MaterialFinder {
         for (int i=0;i<sig.length;i++) {
             int p=protos+12*i;
             String ret=type(i32(p+4));
+            if(PARAM.equals(ret) && i32(p+8)==0) sig[i]="()"+PARAM;
             if (!ret.equals("Z") && !ret.equals("V")) continue;
             int off=i32(p+8), count=off==0?0:i32(off);
             if (count>2) continue;
@@ -238,6 +249,7 @@ final class MaterialFinder {
             if (size<1 || size>(end-p)/2) throw new IllegalArgumentException("DEX 指令长度异常");
             if (op==0x1a || op==0x1b) {
                 String s=str(op==0x1a?u16(p+2):i32(p+2));
+                if ("bgKeyboardBlur".equals(s) && desc.endsWith(PARAM)) index.factories.add(ref(id,desc));
                 if (gate && MARKERS.contains(s)) score++;
                 if (s.contains("applyBlurEnable") || s.contains("set blurAppEnable") || s.contains("blur UI refresh")) blur=true;
                 if (s.equals("key_day_night_mode")) key=true;

@@ -1,6 +1,7 @@
 package com.xiaobuIME.material;
 
 final class Policy {
+    static final boolean CUSTOM_DEFAULT=true, GLOBAL_DEFAULT=true;
     static final String GLOBAL="style_global";
     // 只控制已启用的材质参数，不改变系统应用的原生材质准入和圆角。
     static boolean styleTarget(String name, boolean global, boolean thirdParty) {

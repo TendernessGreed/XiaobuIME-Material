@@ -5,6 +5,10 @@
     <application android:enableOnBackInvokedCallback="true" android:label="@string/name" android:description="@string/module_description"
         android:icon="@mipmap/shortcut" android:roundIcon="@mipmap/shortcut"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="com.xiaobuIME.material.logs"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/log_paths"/>
+        </provider>
         <receiver android:name=".CornerSettings" android:exported="true"/>
         <activity android:name=".StatusActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize" android:excludeFromRecents="false" android:launchMode="singleTop">

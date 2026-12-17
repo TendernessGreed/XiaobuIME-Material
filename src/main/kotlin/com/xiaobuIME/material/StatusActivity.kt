@@ -1,5 +1,7 @@
 package com.xiaobuIME.material
 
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.asCoroutineDispatcher
 import android.graphics.ImageDecoder
 import android.util.AtomicFile
 import androidx.activity.result.PickVisualMediaRequest
@@ -70,8 +72,8 @@ class StatusActivity : ComponentActivity() {
     private val icon by lazy { ComponentName(this, "$packageName.Launcher") }
     private var enabled by mutableStateOf(true)
     private var smart by mutableStateOf(Policy.SMART_DEFAULT)
-    private var globalStyle by mutableStateOf(false)
-    private var custom by mutableStateOf(false)
+    private var globalStyle by mutableStateOf(Policy.GLOBAL_DEFAULT)
+    private var custom by mutableStateOf(Policy.CUSTOM_DEFAULT)
     private var rgb by mutableIntStateOf(-1)
     private var opacity by mutableIntStateOf(-1)
     private var blurRadius by mutableIntStateOf(-1)
@@ -145,10 +147,11 @@ class StatusActivity : ComponentActivity() {
         super.onCreate(saved)
         enableEdgeToEdge()
         updateImage()
+        logEnd=SystemClock.elapsedRealtime()+Diagnostics.remaining(this,prefs)
         enabled=prefs.getBoolean(Policy.ENABLED,true)
         smart=prefs.getBoolean(Policy.SMART,Policy.SMART_DEFAULT)
-        globalStyle=prefs.getBoolean(Policy.GLOBAL,false)
-        custom=prefs.getBoolean(Policy.CUSTOM,false)
+        globalStyle=prefs.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT)
+        custom=prefs.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT)
         rgb=prefs.getInt(Policy.RGB,-1)
         opacity=prefs.getInt(Policy.ALPHA,-1)
         blurRadius=prefs.getInt(Policy.BLUR,-1)
@@ -157,6 +160,133 @@ class StatusActivity : ComponentActivity() {
             catch (_:PackageManager.NameNotFoundException) { null }
         dark=resources.configuration.isNightModeActive
         setContent { CouiTheme(darkTheme=dark) { Screen() } }
+    }
+
+    private var diagnostics by mutableStateOf<Bundle?>(null)
+    private var diagnosticState by mutableIntStateOf(-1)
+    private var logDialog by mutableStateOf("")
+
+    private val logIO=Diagnostics.IO.asCoroutineDispatcher()
+    private val logFiles by lazy { LogStore(filesDir) }
+    private val shareDir get()=java.io.File(cacheDir,"diagnostic-share")
+
+    private fun notice(message:String) {
+        android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_SHORT).show()
+    }
+    private fun logTask(block:suspend ()->Unit) {
+        lifecycleScope.launch {
+            try { block() }
+            catch(e:kotlinx.coroutines.CancellationException) { throw e }
+            catch(e:Exception) { notice("操作失败（"+e.javaClass.simpleName+"），请检查文件或存储空间。") }
+        }
+    }
+    private suspend fun snapshot():String {
+        val data=diagnostics
+        val code=diagnosticState
+        return withContext(logIO) {
+            val summary=diagnosticReport(data,code)
+            summary+"\n【运行日志】\n"+logFiles.read().ifBlank { "暂无记录，请开启记录日志并复现问题。" }
+        }
+    }
+    private val saveLog=registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if(uri!=null) logTask {
+            val text=snapshot()
+            withContext(Dispatchers.IO) {
+                requireNotNull(contentResolver.openOutputStream(uri,"wt")).bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+            }
+            notice("日志已保存")
+        }
+    }
+
+    private fun shareLog()=logTask {
+        val text=snapshot()
+        val uri=withContext(logIO) {
+            shareDir.mkdirs()
+            shareDir.listFiles()?.forEach { it.delete() }
+            val file=java.io.File(shareDir,logName())
+            file.writeText(text,Charsets.UTF_8)
+            androidx.core.content.FileProvider.getUriForFile(this@StatusActivity,"$packageName.logs",file)
+        }
+        val send=Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(send,"分享诊断日志"))
+    }
+
+    private var logEnd by mutableLongStateOf(0)
+    private fun changeLogging(on:Boolean) {
+        val id=java.util.UUID.randomUUID().toString()
+        val end=if(on) SystemClock.elapsedRealtime()+Diagnostics.DURATION else 0L
+        prefs.edit().putLong(Diagnostics.UNTIL,end).putInt(Diagnostics.BOOT,Diagnostics.boot(this))
+            .putString(Diagnostics.SESSION,id).apply()
+        logEnd=end
+        if(on) Diagnostics.record(this,"INFO","用户开启记录日志，最长 30 分钟")
+        refresh()
+    }
+
+
+    @Composable private fun LogPanel() {
+        var minutes by remember { mutableIntStateOf(0) }
+        LaunchedEffect(logEnd) {
+            while(true) {
+                val left=Diagnostics.remaining(this@StatusActivity,prefs)
+                minutes=((left+59999)/60000).toInt()
+                if(left==0L) break
+                kotlinx.coroutines.delay(minOf(left,10000L))
+            }
+        }
+        val recording=minutes>0
+        Section("调试")
+        Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
+            Setting("记录日志",recording) { changeLogging(it) }
+            val hint=if(recording) "正在记录日志。${minutes}分钟后自动关闭，最多保留2MB。"
+                else "开启后记录运行日志，30分钟后自动关闭。日志仅保存在本地，不记录输入内容。"
+            Label(hint,13,muted,mod=Modifier.padding(bottom=14.dp))
+            Row(Modifier.fillMaxWidth().padding(bottom=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                Button(Modifier.weight(1f),enabled=recording,onClick={logDialog="导出日志"}) { Label("导出日志",15,if(recording) ink else muted.copy(alpha=0.5f)) }
+                Button(Modifier.weight(1f),onClick={logDialog="清空日志"}) { Label("清空日志",15) }
+            }
+        }
+        LaunchedEffect(recording) { if(!recording && logDialog=="导出日志") logDialog="" }
+        if(logDialog=="清空日志" || (recording && logDialog=="导出日志")) LogPopup()
+    }
+    @Composable private fun LogPopup() {
+        val title=logDialog
+        fun close() { logDialog="" }
+
+        Dialog(onDismissRequest={close()}) {
+            Column(Modifier.fillMaxWidth().heightIn(max=620.dp).background(paper,Card).padding(18.dp)) {
+                Label(title,19,ink,true)
+                Spacer(Modifier.height(12.dp))
+                Label(if(title=="清空日志") "删除本地运行日志和分享缓存，并停止记录。已另存的文件不受影响。"
+                    else "导出 UTF-8 .log 文件，包含设备型号、系统版本、输入法签名摘要、配置和运行记录。分享前请检查内容。",14,muted)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Button(Modifier.weight(1f),onClick={close()}) { Label("取消",14) }
+                    if(title=="导出日志") Button(Modifier.weight(1f),onClick={close();shareLog()}) { Label("分享",14,Blue) }
+                    Button(Modifier.weight(1f),onClick={
+                        when(title) {
+                            "清空日志" -> {
+                                close()
+                                changeLogging(false)
+                                logTask {
+                                    withContext(logIO) {
+                                        logFiles.clear()
+                                        shareDir.listFiles()?.forEach { check(it.delete() || !it.exists()) }
+                                        Diagnostics.writeFailed=false
+                                    }
+                                    notice("已清空日志")
+                                }
+                            }
+
+                            "导出日志" -> { close();saveLog.launch(logName()) }
+
+                        }
+                    },style=CouiButtonStyle.Primary) {
+                        Label(when(title){"清空日志"->"清空";"导出日志"->"保存";else->"导出"},14,Color.White)
+                    }
+                }
+            }
+        }
     }
 
     private fun refresh() {
@@ -171,6 +301,9 @@ class StatusActivity : ComponentActivity() {
             val id=++generation
             val timeout=Runnable {
                 if (id==generation) {
+                    if(diagnostics!=null || diagnosticState!=-2) Diagnostics.record(this@StatusActivity,"WARN","输入法进程通信超时")
+                    diagnostics=null
+                    diagnosticState=-2
                     start=0
                     status=Status("未连接","请核对 LSPosed 作用域并调出小布输入法。",Amber)
                 }
@@ -179,11 +312,16 @@ class StatusActivity : ComponentActivity() {
                 override fun onReceiveResult(code:Int,data:Bundle?) {
                     if (id!=generation || data==null) return
                     main.removeCallbacks(timeout)
+                    if(start!=data.getLong("start") || code!=diagnosticState)
+                        Diagnostics.record(this@StatusActivity,"INFO","收到宿主回复 状态码=$code PID="+data.getInt("diagPid"))
+                    diagnostics=data
+                    diagnosticState=code
                     start=data.getLong("start")
                     data.getInt("nativeAlpha",-1).takeIf { it in 0..100 }?.let { nativeAlpha=it }
                     data.getInt("nativeBlur",-1).takeIf { it>0 }?.let { nativeBlur=it }
                     styleReady=if(code==Policy.LOADED) data.getBoolean("styleReady") else null
                     if (Policy.replaced(previous,requested,start)) {
+                        Diagnostics.record(this@StatusActivity,"INFO","已确认新进程接入")
                         requested=0
                         outcome="已确认小布输入法新进程接入。"
                     }
@@ -196,11 +334,19 @@ class StatusActivity : ComponentActivity() {
                 }
             }
             main.postDelayed(timeout,1500)
-            sendBroadcast(CornerSettings.style(Intent(Policy.ACTION).setPackage(Policy.HOST),prefs)
+            sendBroadcast(CornerSettings.style(this@StatusActivity,Intent(Policy.ACTION).setPackage(Policy.HOST),prefs)
                 .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY or Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtra(Policy.ENABLED,enabled).putExtra(Policy.SMART,smart).putExtra("reply",reply))
             main.postDelayed(this,2000)
         }
+    }
+
+    private fun openKeyboardDetails() {
+        val details=Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.fromParts("package",Policy.HOST,null))
+        try { startActivity(details) }
+        catch(_:android.content.ActivityNotFoundException) { notice("请在系统应用管理中找到小布输入法并强行停止。") }
+        catch(_:SecurityException) { notice("无法打开应用信息，请在系统应用管理中手动操作。") }
     }
 
     private fun restart() {
@@ -210,6 +356,7 @@ class StatusActivity : ComponentActivity() {
             outcome="连接已变化，请重新确认输入法状态。"
             return
         }
+        Diagnostics.record(this,"INFO","向输入法发送重启请求")
         previous=start
         requested=SystemClock.elapsedRealtime()
         outcome="正在等待新进程接入。如未自动弹出，请点输入测试框。"
@@ -221,6 +368,7 @@ class StatusActivity : ComponentActivity() {
     private val expire=Runnable {
         if (requested!=0L && SystemClock.elapsedRealtime()-requested>=12000) {
             requested=0
+            Diagnostics.record(this@StatusActivity,"WARN","重启确认超时")
             outcome="尚未确认新进程，请调出一次小布输入法。"
         }
     }
@@ -298,6 +446,7 @@ class StatusActivity : ComponentActivity() {
 
     private var inputBounds = Rect.Zero
     @Composable private fun InputTest() {
+        Section("输入测试")
         var value by remember { mutableStateOf("") }
         BasicTextField(value,{value=it},singleLine=true,textStyle=TextStyle(color=ink,fontSize=16.sp),
             cursorBrush=SolidColor(Blue),modifier=Modifier.fillMaxWidth().background(paper,Card)
@@ -432,7 +581,6 @@ class StatusActivity : ComponentActivity() {
             else -> null
         }
         if(warning!=null) Label(warning,13,muted,mod=Modifier.padding(horizontal=14.dp,vertical=10.dp))
-        Section("输入测试")
         InputTest()
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
             Label("背景测试，点击可更换图片",13,muted,mod=Modifier.weight(1f))
@@ -500,12 +648,11 @@ class StatusActivity : ComponentActivity() {
         val imeInsets=WindowInsets.ime
         // 仅键盘上升且输入框即将被遮挡时让出空间，收起不跳回页尾。
         LaunchedEffect(page,density,view) {
-            if(page!=1) return@LaunchedEffect
             var previous=0
             snapshotFlow { imeInsets.getBottom(density) }.collect { bottom ->
                 if(bottom>previous && inputBounds!=Rect.Zero) {
                     val delta=inputBounds.bottom+bottom+with(density){88.dp.toPx()}-view.height
-                    if(delta>0) styleScroll.scrollBy(delta)
+                    if(delta>0) scroll.scrollBy(delta)
                 }
                 previous=bottom
             }
@@ -525,34 +672,45 @@ class StatusActivity : ComponentActivity() {
                 item("样式","M12 2 A10 10 0 1 0 12 22 Q16 22 15 19 Q13 15 17 15 Q22 15 22 11 Q21 2 12 2 Z M6 12 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 M9 7.5 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 M15 8.5 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0"))
         }
         val ready=start!=0L && requested==0L
+        val manual=host!=null && diagnosticState == -2 && start==0L && requested==0L
         val focus=LocalFocusManager.current
         // 只观察外部轻触，不拦截开关操作或页面滚动。
-        Box(Modifier.fillMaxSize().pointerInput(focus) {
+        Box(Modifier.fillMaxSize().pointerInput(focus,page) {
             awaitEachGesture {
                 val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
-                if (!keepsFocus(down.position)) {
-                    while (true) {
-                        val point=awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
-                        if ((point.position-down.position).getDistance()>viewConfiguration.touchSlop) break
-                        if (!point.pressed) {
-                            if (!keepsFocus(point.position)) focus.clearFocus()
-                            break
+                if (keepsFocus(down.position)) return@awaitEachGesture
+                var moved=false
+                var horizontal=false
+                while (true) {
+                    val point=awaitPointerEvent(PointerEventPass.Main).changes.singleOrNull() ?: break
+                    val delta=point.position-down.position
+                    if (!moved && delta.getDistance()>viewConfiguration.touchSlop) {
+                        moved=true
+                        if(point.isConsumed || kotlin.math.abs(delta.x)<1.6f*kotlin.math.abs(delta.y)) break
+                        horizontal=true
+                    }
+                    if(horizontal) point.consume()
+                    if(!point.pressed) {
+                        if(!moved && !keepsFocus(point.position)) focus.clearFocus()
+                        if(horizontal && kotlin.math.abs(delta.x)>56.dp.toPx() &&
+                            ((page==0 && delta.x<0) || (page==1 && delta.x>0))) {
+                            focus.clearFocus()
+                            page=1-page
                         }
+                        break
                     }
                 }
             }
         }.background(pageColor)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .then(if(page==0) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) else Modifier),contentAlignment=Alignment.TopCenter) {
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),contentAlignment=Alignment.TopCenter) {
             Column(Modifier.widthIn(max=580.dp).fillMaxSize().couiBackdrop(backdrop)
                 .background(pageColor)
                 .verticalScroll(scroll,overscrollEffect=null)
-                .padding(start=16.dp,end=16.dp,top=topInset,bottom=if(page==0) 110.dp else 90.dp+WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+                .padding(start=16.dp,end=16.dp,top=topInset,bottom=90.dp+WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                 Label(getString(R.string.name),25,ink,true,Modifier.padding(start=8.dp,top=10.dp))
                 Label(getString(R.string.description),13,muted,mod=Modifier.padding(start=8.dp,top=5.dp,bottom=15.dp))
                 if (page==1) StylePage(testHeight) else {
                 Panel()
-                Section("输入测试")
                 InputTest()
                 Section("模块设置")
                 Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
@@ -581,11 +739,19 @@ class StatusActivity : ComponentActivity() {
                         13,muted,mod=Modifier.padding(bottom=14.dp))
                 }
                 Button(modifier=Modifier.padding(horizontal=12.dp).padding(top=22.dp).fillMaxWidth().heightIn(min=48.dp),
-                    onClick={target=start},enabled=ready,style=CouiButtonStyle.Primary) { Label("重启小布输入法",16,Color.White,true) }
-                val tip=if(outcome.isNotEmpty()) outcome else if(!ready) "连接小布输入法后即可重启。" else "重启后，下次输入时会重新加载小布输入法。"
+                    onClick={if(manual) openKeyboardDetails() else target=start},enabled=ready || manual,style=CouiButtonStyle.Primary) {
+                    Label(if(manual) "打开小布输入法应用信息" else "重启小布输入法",16,Color.White,true)
+                }
+                val tip=when {
+                    manual -> "请先保存未提交的文字，在应用信息页点击「强行停止」，返回后点击输入测试框重新调出键盘。"
+                    outcome.isNotEmpty() -> outcome
+                    !ready -> "连接小布输入法后即可重启。"
+                    else -> "重启后，下次输入时会重新加载小布输入法。"
+                }
                 BasicText(tip,Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),
                     style=TextStyle(color=muted,fontSize=13.sp,lineHeight=18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center))
                 About()
+                LogPanel()
                 }
             }
             // 绘制阶段读取滚动距离，只模糊状态栏背后的内容，渐隐遮罩限制在离屏层内。

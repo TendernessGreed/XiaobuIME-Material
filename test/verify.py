@@ -19,7 +19,7 @@ ns = "{http://schemas.android.com/apk/res/android}"
 assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
 assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
 assert manifest.find("application").get(ns+"description")
-assert apk.get_androidversion_name()=="1.5" and int(apk.get_androidversion_code())==261217
+assert apk.get_androidversion_name()=="1.6" and int(apk.get_androidversion_code())==2612172
 assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
 assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
 with ZipFile(out) as z:
@@ -32,6 +32,8 @@ with ZipFile(out) as z:
     assert {"小布输入法将使用默认材质。","小布输入法将使用通透材质。","模块运行中"} <= set(strings)
     assert not {"通透材质已开启","通透材质已关闭"}.intersection(strings)
     assert {"setMaterialParams","setBlurRadius","自定义样式","不透明度","模糊半径"} <= set(strings)
+    assert {"调试","记录日志","导出日志","清空日志","打开小布输入法应用信息","android.settings.APPLICATION_DETAILS_SETTINGS"} <= set(strings)
+    assert any(".log" in t for t in strings)
     assert "最近放行" not in strings
     assert "关闭后，仍可从LSPosed的模块设置进入。" in strings
     assert "桌面图标已隐藏，可从LSPosed的模块设置进入。" in strings

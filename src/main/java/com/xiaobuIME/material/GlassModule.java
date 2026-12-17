@@ -24,8 +24,12 @@ public final class GlassModule extends XposedModule {
     private static final String TAG = "XiaobuMaterial";
     private volatile int state = Policy.SCANNING;
 
+    private final Diagnostics diag=new Diagnostics();
+    private volatile boolean paramsHook, edgeHook;
     private volatile int latest = Policy.WAITING;
     private volatile Method material;
+    private volatile Boolean gateAllowed;
+    private String lastConditions;
     private boolean started;
     private volatile Method styleWriter;
     private final ThreadLocal<Boolean> styling=new ThreadLocal<>();
@@ -49,16 +53,18 @@ public final class GlassModule extends XposedModule {
                 return result;
             });
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            log(Log.WARN, TAG, "未接入输入法服务", e);
+            diag.failure("LSP 未接入输入法服务",e); log(Log.WARN, TAG, "未接入输入法服务", e);
         }
     }
 
     private synchronized void start(Context app, ClassLoader loader) {
         if (started) return;
         started = true;
+        try { diag.framework=getFrameworkName()+" "+getFrameworkVersion()+" ("+getFrameworkVersionCode()+") API "+getApiVersion(); }
+        catch (RuntimeException | LinkageError e) { diag.failure("框架信息",e); }
         SharedPreferences saved=app.getSharedPreferences(Policy.MODULE,0);
-        globalStyle=saved.getBoolean(Policy.GLOBAL,false);
-        custom=saved.getBoolean(Policy.CUSTOM,false);
+        globalStyle=saved.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT);
+        custom=saved.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT);
         rgb=saved.getInt(Policy.RGB,-1);
         alpha=saved.getInt(Policy.ALPHA,-1);
         blur=saved.getInt(Policy.BLUR,-1);
@@ -74,7 +80,7 @@ public final class GlassModule extends XposedModule {
             app.sendBroadcast(new Intent(Policy.SYNC).setClassName(
                     "com.xiaobuIME.material","com.xiaobuIME.material.CornerSettings"),Policy.PERMISSION);
         } catch (RuntimeException e) {
-            log(Log.WARN, TAG, "状态接收器不可用", e);
+            diag.failure("LSP 状态接收器不可用",e); log(Log.WARN, TAG, "状态接收器不可用", e);
         }
         new Thread(() -> install(app,loader), "XiaobuMaterial-Scan").start();
     }
@@ -86,14 +92,20 @@ public final class GlassModule extends XposedModule {
             java.util.List<String> files = new java.util.ArrayList<>();
             files.add(info.sourceDir);
             if (info.splitSourceDirs!=null) java.util.Collections.addAll(files,info.splitSourceDirs);
-            MaterialFinder.Match found = MaterialFinder.find(files.toArray(new String[0]));
+            StringBuilder report=new StringBuilder();
+            MaterialFinder.Match found = MaterialFinder.findWithReport(report,files.toArray(new String[0]));
+            if(found!=null) report.append("\n准入=").append(found.gate).append("\n状态=").append(found.check)
+                    .append("\n键盘背景=").append(found.corners).append("\n轮廓=").append(found.edge)
+                    .append("\n材质写入=").append(found.style);
+            diag.hooks=report.toString();
+            diag.event("INFO",diag.hooks);
             if (found == null) {
                 state = Policy.FAILED;
-                log(Log.WARN, TAG, "未找到唯一的原生材质应用判断");
+                diag.error="LSP 未找到唯一的原生材质应用判断"; diag.event("WARN",diag.error); log(Log.WARN, TAG, "未找到唯一的原生材质应用判断");
                 return;
             }
             Method gate=loader.loadClass(found.gate.owner).getDeclaredMethod(found.gate.name, EditorInfo.class);
-            if (gate.getReturnType()!=boolean.class) { state=Policy.FAILED; return; }
+            if (gate.getReturnType()!=boolean.class) throw new NoSuchMethodException();
             gate.setAccessible(true);
             // 读状态的接口和主功能独立，缺少前者时仍可扩展材质。
             if (found.check!=null) {
@@ -103,7 +115,7 @@ public final class GlassModule extends XposedModule {
                         check.setAccessible(true);
                         material=check;
                     }
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("获取材质状态方法",ignored); }
             }
             for (MaterialFinder.Ref site : found.callers) {
                 try {
@@ -112,43 +124,48 @@ public final class GlassModule extends XposedModule {
                             : new Class<?>[]{EditorInfo.class};
                     Method caller=loader.loadClass(site.owner).getDeclaredMethod(site.name,types);
                     if (caller.getReturnType()==void.class) deoptimize(caller);
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("调用点反优化",ignored); }
             }
             hook(gate).setId("xiaobu_material_app").intercept(chain -> {
                 Object original = chain.proceed();
-                if (!enabled) return original;
+                if (!enabled && !diag.active()) return original;
                 EditorInfo editor = (EditorInfo) chain.getArg(0);
                 String name = editor == null ? null : editor.packageName;
                 boolean allowed = Boolean.TRUE.equals(original);
                 Boolean system = null;
-                if (!allowed && Policy.eligible(name)) {
+                if ((!allowed && Policy.eligible(name)) || (diag.active() && name!=null)) {
                     try {
                         ApplicationInfo ai = pm.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0));
                         system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
                                 | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
-                    } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
+                    } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { diag.failure("应用类型判断",ignored); }
                 }
                 int decision = Policy.decide(enabled, allowed, name, system);
+                gateAllowed=allowed || decision==Policy.EXTENDED;
                 latest = decision;
+                if(diag.active()) diag.event("INFO","准入 应用类型="+(system==null?"未知":system?"系统":"第三方")
+                        +" 总开关="+enabled+" 原生允许="+allowed+" 模块放行="+(decision==Policy.EXTENDED)
+                        +" 最终允许="+(allowed || decision==Policy.EXTENDED)+" 决策码="+decision);
                 if (decision == Policy.EXTENDED) return Boolean.TRUE;
                 return original;
             });
             state = Policy.LOADED;
+            diag.event("INFO","材质判断 Hook 成功");
             try {
                 installCorners(app,loader,found);
                 if (found.style!=null) {
                     try { installStyle(app,loader,found.style); }
                     catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                        log(Log.WARN,TAG,"保留原生材质参数",e);
+                        diag.failure("LSP 保留原生材质参数",e); log(Log.WARN,TAG,"保留原生材质参数",e);
                     }
                 }
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                log(Log.WARN,TAG,"保留原生圆角",e);
+                diag.failure("LSP 保留原生圆角",e); log(Log.WARN,TAG,"保留原生圆角",e);
             }
         } catch (ReflectiveOperationException | java.io.IOException
                  | RuntimeException | LinkageError e) {
             state = Policy.FAILED;
-            log(Log.WARN, TAG, "宿主接口不匹配，保留原有行为", e);
+            diag.failure("LSP 宿主接口不匹配，保留原有行为",e); log(Log.WARN, TAG, "宿主接口不匹配，保留原有行为", e);
         }
     }
 
@@ -164,13 +181,21 @@ public final class GlassModule extends XposedModule {
             boolean multi=(editor.inputType & InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT
                     && (editor.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE)!=0;
             // 仅读取编辑器公开的提示，不访问已输入的文字。评论框经常也带多行标志。
+            boolean multiline=multi;
             if (multi && editor.hintText!=null) {
                 String hint=editor.hintText.toString();
                 if (hint.contains("评论") || hint.contains("回复") || hint.contains("留下你的想法")
                         || hint.contains("发送消息") || hint.contains("说点什么")) multi=false;
             }
-            radius=Policy.editorCorners(editor.packageName,enabled,smart,third,editor.imeOptions & EditorInfo.IME_MASK_ACTION,multi);
-        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
+            int action=editor.imeOptions & EditorInfo.IME_MASK_ACTION;
+            radius=Policy.editorCorners(editor.packageName,enabled,smart,third,action,multi);
+            if(diag.active()) {
+                String kind=Policy.MODULE.equals(editor.packageName)?"模块测试":action==3?"搜索":
+                        action==4?"发送/聊天":multi?"多行编辑":multiline?"评论/回复":"普通或未知";
+                diag.event("DEBUG","场景="+kind+" 多行标志="+multiline+" 应用="+(third?"第三方":"系统")+" 智能圆角="+smart
+                        +" 目标="+(radius<0?"原生":radius+"dp")+" 样式="+styleReason());
+            }
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { diag.failure("场景识别",ignored); }
     }
 
     private void refresh(Context app) {
@@ -182,12 +207,20 @@ public final class GlassModule extends XposedModule {
             Object owner=background.get();
             if (!service.isInputViewShown()) return;
             if (owner!=null) m.invoke(owner);
+            if(diag.active()) diag.event("DEBUG","刷新 键盘背景="+(owner!=null)+" "+styleReason());
             Method apply=styleWriter;
             Object target=styleOwner.get();
             if (target==null) target=owner;
             if (apply!=null && target!=null && (applied || useStyle()) && material!=null
                     && Boolean.TRUE.equals(material.invoke(null))) apply.invoke(target);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("材质刷新",ignored); }
+    }
+
+    private String styleReason() {
+        if(!enabled) return "总开关关闭";
+        if(!custom) return "自定义关闭";
+        if(!styleTarget) return "不在生效范围";
+        return useStyle()?"使用自定义参数":"参数均跟随原生";
     }
 
     private boolean useStyle() {
@@ -205,18 +238,36 @@ public final class GlassModule extends XposedModule {
         hook(mix).setId("xiaobu_material_tint").intercept(chain -> {
             if (!Boolean.TRUE.equals(styling.get())) return chain.proceed();
             float[] original=(float[])chain.getArg(2);
-            if (original==null || original.length!=4 || (Integer)chain.getArg(0)!=1) return chain.proceed();
+            if (original==null || original.length!=4 || (Integer)chain.getArg(0)!=1) {
+                diag.event("WARN","混色参数布局不匹配，跳过写入");
+                return chain.proceed();
+            }
             nativeAlpha=Math.round(original[3]*100);
-            if (!useStyle() || (rgb<0 && alpha<0)) return chain.proceed();
-            return chain.proceed(new Object[]{chain.getArg(0),chain.getArg(1),Policy.tint(original,rgb,alpha)});
+            boolean change=useStyle() && (rgb>=0 || alpha>=0);
+            float[] out=change?Policy.tint(original,rgb,alpha):original;
+            Object result=change?chain.proceed(new Object[]{chain.getArg(0),chain.getArg(1),out}):chain.proceed();
+            if(diag.active()) diag.event("INFO","setMaterialParams 原生 RGBA="+java.util.Arrays.toString(original)
+                    +" 写入 RGBA="+java.util.Arrays.toString(out)+" 不透明度="+Math.round(out[3]*100)+"%");
+            return result;
         });
         hook(set).setId("xiaobu_material_radius").intercept(chain -> {
             if (!Boolean.TRUE.equals(styling.get())) return chain.proceed();
             nativeBlur=(Integer)chain.getArg(0);
-            if (nativeBlur<=0 || !useStyle() || blur<0) return chain.proceed();
-            return chain.proceed(new Object[]{blur});
+            boolean change=nativeBlur>0 && useStyle() && blur>=0;
+            Object result=change?chain.proceed(new Object[]{blur}):chain.proceed();
+            if(diag.active()) diag.event("INFO","setBlurRadius 原生="+nativeBlur+"px 写入="+(change?blur:nativeBlur)+"px");
+            return result;
         });
-        try { deoptimize(write); } catch (RuntimeException ignored) {}
+        try {
+            Method params=set.getDeclaringClass().getDeclaredMethod("setBlurParams",mix.getDeclaringClass());
+            hook(params).setId("xiaobu_material_diagnostic").intercept(chain -> {
+                Object result=chain.proceed();
+                if(diag.active() && Boolean.TRUE.equals(styling.get())) diag.event("DEBUG","setBlurParams 已调用并返回");
+                return result;
+            });
+            paramsHook=true;
+        } catch(ReflectiveOperationException | RuntimeException | LinkageError e) { diag.failure("setBlurParams",e); }
+        try { deoptimize(write); } catch (RuntimeException ignored) { diag.failure("样式反优化",ignored); }
         hook(write).setId("xiaobu_material_style").intercept(chain -> {
             if (Looper.myLooper()!=Looper.getMainLooper() || styling.get()!=null) return chain.proceed();
             InputMethodService service=ime.get();
@@ -227,6 +278,13 @@ public final class GlassModule extends XposedModule {
             try {
                 Object result=chain.proceed();
                 applied=useStyle();
+                if(diag.active()) {
+                    diag.event("INFO","主键盘材质写入流程返回 "+styleReason());
+                    if(material!=null) {
+                        try { diag.event("INFO","写入后内部材质状态="+material.invoke(null)); }
+                        catch(ReflectiveOperationException | RuntimeException | LinkageError e) { diag.failure("读取内部材质状态",e); }
+                    }
+                }
                 return result;
             } finally { styling.remove(); }
         });
@@ -238,7 +296,7 @@ public final class GlassModule extends XposedModule {
             throws ReflectiveOperationException {
         InputMethodService service=ime.get();
         if (match.corners==null || service==null) {
-            log(Log.WARN,TAG,"未定位到唯一键盘背景，保留原生圆角");
+            diag.error="LSP 未定位到唯一键盘背景，保留原生圆角"; diag.event("WARN",diag.error); log(Log.WARN,TAG,"未定位到唯一键盘背景，保留原生圆角");
             return;
         }
         Method m=loader.loadClass(match.corners.owner).getDeclaredMethod(match.corners.name);
@@ -248,11 +306,17 @@ public final class GlassModule extends XposedModule {
         // 只在主键盘背景更新的调用栈中改动前两个半径。底部有圆角的悬浮键盘保持原样。
         hook(setter).setId("xiaobu_corner_surface").intercept(chain -> {
             Integer dp=drawing.get();
-            if (dp==null || (Float)chain.getArg(2)!=0f || (Float)chain.getArg(3)!=0f)
+            boolean floating=(Float)chain.getArg(2)!=0f || (Float)chain.getArg(3)!=0f;
+            if(dp==null || floating) {
+                if(diag.active()) diag.event("DEBUG","保持原生圆角 上沿px="+chain.getArg(0)+"/"+chain.getArg(1)+" 悬浮特征="+floating);
                 return chain.proceed();
+            }
             float px=dp*app.getResources().getDisplayMetrics().density;
-            return chain.proceed(new Object[]{Math.min(px,(Float)chain.getArg(0)),
-                    Math.min(px,(Float)chain.getArg(1)),chain.getArg(2),chain.getArg(3)});
+            float left=Math.min(px,(Float)chain.getArg(0)),right=Math.min(px,(Float)chain.getArg(1));
+            Object result=chain.proceed(new Object[]{left,right,chain.getArg(2),chain.getArg(3)});
+            if(diag.active()) diag.event("DEBUG","圆角 原生px="+chain.getArg(0)+"/"+chain.getArg(1)
+                    +" 写入px="+left+"/"+right+" 悬浮特征=false");
+            return result;
         });
         if (match.edge!=null) {
             java.lang.reflect.Constructor<?> edge=loader.loadClass(match.edge.owner).getDeclaredConstructor(
@@ -265,12 +329,16 @@ public final class GlassModule extends XposedModule {
                 float px=dp*app.getResources().getDisplayMetrics().density;
                 args[2]=Math.min(px,(Float)args[2]);
                 args[3]=Math.min(px,(Float)args[3]);
-                return chain.proceed(args);
+                Object result=chain.proceed(args);
+                diag.event("DEBUG","轮廓圆角已同步");
+                return result;
             });
+            edgeHook=true;
         }
         for (String name:new String[]{"onStartInput","onStartInputView"}) {
             Method start=service.getClass().getMethod(name,EditorInfo.class,boolean.class);
             hook(start).setId("xiaobu_corner_"+name).intercept(chain -> {
+                if(diag.active()) diag.event("INFO","输入服务 "+name);
                 int old=radius;
                 scene(app,(EditorInfo)chain.getArg(0));
                 Object result=chain.proceed();
@@ -279,7 +347,7 @@ public final class GlassModule extends XposedModule {
                 return result;
             });
         }
-        try { deoptimize(m); } catch (RuntimeException ignored) {}
+        try { deoptimize(m); } catch (RuntimeException ignored) { diag.failure("圆角反优化",ignored); }
         hook(m).setId("xiaobu_corner_background").intercept(chain -> {
             if (Looper.myLooper()!=Looper.getMainLooper()) return chain.proceed();
             background=new WeakReference<>(chain.getThisObject());
@@ -290,7 +358,7 @@ public final class GlassModule extends XposedModule {
         });
         writer=m;
         new Handler(Looper.getMainLooper()).post(()->refresh(app));
-        log(Log.INFO,TAG,"键盘圆角已接入，轮廓同步="+(match.edge!=null));
+        diag.event("INFO","LSP 键盘圆角已接入，轮廓同步="+edgeHook); log(Log.INFO,TAG,"键盘圆角已接入，轮廓同步="+(match.edge!=null));
     }
 
     private static boolean isStatic(Method m, Class<?> result) {
@@ -305,6 +373,8 @@ public final class GlassModule extends XposedModule {
                 if (exiting || !Policy.fresh(token,SystemClock.elapsedRealtime())
                         || intent.getLongExtra("start",-1)!=android.os.Process.getStartElapsedRealtime()) return;
                 exiting=true;
+                diag.event("INFO","收到重启请求，准备退出");
+                diag.flush();
                 new Handler(Looper.getMainLooper()).postDelayed(() ->
                         android.os.Process.killProcess(android.os.Process.myPid()),150);
                 return;
@@ -314,6 +384,11 @@ public final class GlassModule extends XposedModule {
                 ResultReceiver reply = intent.getParcelableExtra("reply", ResultReceiver.class);
                 if (reply == null) return;
                 Bundle data = new Bundle();
+                diag.configure(context,intent,data);
+                data.putBoolean("diagEdge",edgeHook);
+                data.putBoolean("diagParams",paramsHook);
+                data.putBoolean("diagCheck",material!=null);
+                data.putBoolean("diagConfigured",true);
                 boolean next=intent.getBooleanExtra(Policy.SMART,smart);
                 boolean active=intent.getBooleanExtra(Policy.ENABLED,enabled);
                 boolean global=intent.getBooleanExtra(Policy.GLOBAL,globalStyle);
@@ -329,6 +404,7 @@ public final class GlassModule extends XposedModule {
                     blur=amount;
                     if (active!=enabled) {
                         latest=Policy.WAITING;
+                        gateAllowed=null;
                     }
                     enabled=active;
                     smart=next;
@@ -336,6 +412,8 @@ public final class GlassModule extends XposedModule {
                             .putBoolean(Policy.GLOBAL,globalStyle).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
                             .putInt(Policy.ALPHA,alpha).putInt(Policy.BLUR,blur)
                             .putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
+                    if(diag.active()) diag.event("INFO","同步设置 总开关="+enabled+" 智能圆角="+smart+" 自定义="+custom
+                            +" 全局="+globalStyle+" RGB="+rgb+" 不透明度="+alpha+" 半径="+blur+"（-1 为原生）");
                     refresh(context);
                 }
                 data.putBoolean(Policy.ENABLED,enabled);
@@ -348,11 +426,20 @@ public final class GlassModule extends XposedModule {
                 data.putInt("latest", latest);
                 // 只在用户查看时读取宿主当前材质判断，不改写主题或系统开关。
                 if (material!=null && state == Policy.LOADED && latest != Policy.WAITING) {
-                    try { data.putBoolean("material", Boolean.TRUE.equals(material.invoke(null))); }
-                    catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+                    try {
+                        Boolean current=(Boolean)material.invoke(null);
+                        data.putBoolean("material", current);
+                        if(diag.active()) {
+                            String detail=MaterialConditions.read(material,gateAllowed,current);
+                            data.putString("conditions",detail);
+                            if(!detail.equals(lastConditions)) diag.event("INFO",detail);
+                            lastConditions=detail;
+                        } else lastConditions=null;
+                    }
+                    catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("材质状态读取",ignored); }
                 }
                 reply.send(state, data);
-            } catch (RuntimeException ignored) {}
+            } catch (RuntimeException ignored) { diag.failure("通信处理",ignored); }
         }
     }
 }
