@@ -36,7 +36,9 @@ final class Policy {
     }
     static boolean packageName(String name) { return name!=null && !name.trim().isEmpty(); }
     static boolean isNativeAllowlist(java.util.Collection<?> list) {
-        return list!=null && list.containsAll(ALLOWLIST_MARKERS);
+        if(list==null) return false;
+        for(String marker:ALLOWLIST_MARKERS) if(list.contains(marker)) return true;
+        return false;
     }
     // 诊断读取宿主原值时跳过覆盖；关闭总开关时所有材质条件保持原样。
     static boolean materialOverride(boolean enabled, boolean readingRaw) { return enabled && !readingRaw; }

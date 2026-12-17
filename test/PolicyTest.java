@@ -25,12 +25,15 @@ public final class PolicyTest {
         if (!Policy.isNativeAllowlist(allowlist) || !Policy.packageName("com.demo")
                 || Policy.packageName(null) || Policy.packageName(" \t"))
             throw new AssertionError("原生模糊应用名单识别错误");
-        for (String name : new String[]{"com.heytap.quicksearchbox","com.android.settings","com.android.contacts"}) {
-            java.util.Set<String> missing=new java.util.HashSet<>(Policy.ALLOWLIST_MARKERS);
-            missing.remove(name);
-            if (Policy.isNativeAllowlist(missing)) throw new AssertionError("原生模糊应用名单缺少 "+name+" 时不应匹配");
+        for (String name : Policy.ALLOWLIST_MARKERS) {
+            java.util.Set<String> single=new java.util.HashSet<>();
+            single.add("com.example.unrelated");
+            single.add(name);
+            if (!Policy.isNativeAllowlist(single)) throw new AssertionError("原生模糊应用名单应接受任一基准包名: "+name);
         }
-        if (Policy.isNativeAllowlist(null)) throw new AssertionError("原生模糊应用名单不应为空");
+        if (Policy.isNativeAllowlist(null) || Policy.isNativeAllowlist(new java.util.HashSet<String>())
+                || Policy.isNativeAllowlist(java.util.Arrays.asList("com.example.unrelated")))
+            throw new AssertionError("缺少基准包名的集合不应匹配");
         if (!Policy.materialOverride(true,false) || Policy.materialOverride(true,true)
                 || Policy.materialOverride(false,false) || Policy.materialOverride(false,true))
             throw new AssertionError("全局覆盖开关或原生诊断读取错误");
