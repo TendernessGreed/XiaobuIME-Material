@@ -64,12 +64,11 @@ public final class GlassModule extends XposedModule {
         catch (RuntimeException | LinkageError e) { diag.failure("框架信息",e); }
         SharedPreferences saved=app.getSharedPreferences(Policy.MODULE,0);
         globalStyle=saved.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT);
-        force=saved.getBoolean(Policy.FORCE,false);
         custom=saved.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT);
         rgb=saved.getInt(Policy.RGB,-1);
         alpha=saved.getInt(Policy.ALPHA,-1);
         blur=saved.getInt(Policy.BLUR,-1);
-        enabled=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.ENABLED,true);
+        enabled=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT);
         smart=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.SMART,Policy.SMART_DEFAULT);
         try {
             // 只接受本模块签名权限的设置与查询，回复不含包名或输入内容。
@@ -88,7 +87,6 @@ public final class GlassModule extends XposedModule {
 
     private void install(Context app, ClassLoader loader) {
         try {
-            PackageManager pm = app.getPackageManager();
             ApplicationInfo info = app.getApplicationInfo();
             java.util.List<String> files = new java.util.ArrayList<>();
             files.add(info.sourceDir);
@@ -133,25 +131,17 @@ public final class GlassModule extends XposedModule {
                 EditorInfo editor = (EditorInfo) chain.getArg(0);
                 String name = editor == null ? null : editor.packageName;
                 boolean allowed = Boolean.TRUE.equals(original);
-                Boolean system = null;
-                if ((!allowed && Policy.eligible(name)) || (diag.active() && name!=null)) {
-                    try {
-                        ApplicationInfo ai = pm.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0));
-                        system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
-                                | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
-                    } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { diag.failure("应用类型判断",ignored); }
-                }
-                int decision = Policy.admission(enabled,force,allowed,name,system);
+                int decision = Policy.admission(enabled,allowed,name);
                 originalGate=allowed;
                 gateAllowed=allowed || decision==Policy.EXTENDED;
                 latest = decision;
-                if(diag.active()) diag.event("INFO","准入 应用类型="+(system==null?"未知":system?"系统":"第三方")
-                        +" 总开关="+enabled+" 原生允许="+allowed+" 模块放行="+(decision==Policy.EXTENDED)
+                if(diag.active()) diag.event("INFO","准入 总开关="+enabled+" 原生允许="+allowed
+                        +" 模块放行="+(decision==Policy.EXTENDED)
                         +" 最终允许="+(allowed || decision==Policy.EXTENDED)+" 决策码="+decision);
                 if (decision == Policy.EXTENDED) return Boolean.TRUE;
                 return original;
             });
-            installForce(material);
+            installMaterialOverrides(material);
             state = Policy.LOADED;
             diag.event("INFO","材质判断 Hook 成功");
             try {
@@ -175,7 +165,7 @@ public final class GlassModule extends XposedModule {
     private void scene(Context app, EditorInfo editor) {
         styleTarget=enabled && editor!=null && Policy.styleTarget(editor.packageName,globalStyle,false);
         radius=-1;
-        if (!enabled || editor==null || !Policy.eligible(editor.packageName)) return;
+        if (!enabled || editor==null || !Policy.adaptiveScope(editor.packageName)) return;
         try {
             ApplicationInfo info=app.getPackageManager().getApplicationInfo(editor.packageName,
                     PackageManager.ApplicationInfoFlags.of(0));
@@ -380,7 +370,7 @@ public final class GlassModule extends XposedModule {
         return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == result;
     }
 
-    private volatile boolean force, inputSeen;
+    private volatile boolean inputSeen;
     private void readTheme(Bundle data) {
         if(!MaterialConditions.known(material)) return;
         ClassLoader loader=material.getDeclaringClass().getClassLoader();
@@ -392,8 +382,8 @@ public final class GlassModule extends XposedModule {
     private final ThreadLocal<Boolean> probing=new ThreadLocal<>();
     private final ThreadLocal<Boolean> raw=new ThreadLocal<>();
 
-    private boolean forcing() {
-        return enabled && force && raw.get()==null;
+    private boolean overriding() {
+        return Policy.materialOverride(enabled,raw.get()!=null);
     }
 
     // 仅限已识别的材质调用链，避免改写输入法其他功能的系统版本判断。
@@ -406,7 +396,7 @@ public final class GlassModule extends XposedModule {
         return false;
     }
 
-    private void installForce(Method check) {
+    private void installMaterialOverrides(Method check) {
         if(!MaterialConditions.known(check)) return;
         Class<?> type=check.getDeclaringClass();
         ClassLoader loader=type.getClassLoader();
@@ -416,11 +406,12 @@ public final class GlassModule extends XposedModule {
                 Object value;
                 try { value=chain.proceed(); }
                 catch(RuntimeException | LinkageError e) {
-                    if(!forcing() || !(materialCaller() || probing.get()!=null)) throw e;
+                    if(!overriding() || !(materialCaller() || probing.get()!=null)) throw e;
                     diag.failure("系统版本不可用，按40尝试",e);
                     return 40;
                 }
-                if(forcing() && (Integer)value<40 && (materialCaller() || probing.get()!=null)) return 40;
+                if(overriding() && (materialCaller() || probing.get()!=null))
+                    return Policy.materialSdk((Integer)value);
                 return value;
             });
         } catch(Exception | LinkageError e) { diag.failure("厂商版本适配",e); }
@@ -431,18 +422,15 @@ public final class GlassModule extends XposedModule {
             if(live==null) throw new IllegalStateException("材质开关尚未初始化");
             Method get=field.getType().getMethod("getValue");
             hook(get).setId("material_live").intercept(chain->{
-                if(enabled && force && raw.get()==null && chain.getThisObject()==live) return Boolean.TRUE;
+                if(overriding() && chain.getThisObject()==live) return Boolean.TRUE;
                 return chain.proceed();
             });
         } catch(Exception | LinkageError e) { diag.failure("材质开关适配",e); }
         try {
             Method theme=type.getDeclaredMethod("c");
             if(isStatic(theme,boolean.class)) hook(theme).setId("material_theme").intercept(chain->{
-                // 总开关开启时只检查主题能力，诊断读取仍走宿主原始判断。
-                if(enabled && raw.get()==null) {
-                    Boolean support=MaterialConditions.support(loader);
-                    if(support!=null) return support;
-                }
+                // 总开关同时解除夜间模式及主题/皮肤限制，诊断读取仍走宿主原始判断。
+                if(overriding()) return Boolean.TRUE;
                 return chain.proceed();
             });
             deoptimize(check);
@@ -461,7 +449,7 @@ public final class GlassModule extends XposedModule {
         probing.set(true);
         String effective;
         try { effective=MaterialConditions.read(material,gateAllowed,current); } finally { probing.remove(); }
-        String detail="强制="+forcing()+" 夜间模式="+data.getString("night","未知")
+        String detail="全局覆盖="+overriding()+" 夜间模式="+data.getString("night","未知")
                 +" 主题支持="+data.get("support")+" 原生读取（f.c 为当前字段） "+before
                 +" 生效读取 "+effective;
         data.putString("conditions",detail);
@@ -493,7 +481,6 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean("diagParams",paramsHook);
                 data.putBoolean("diagCheck",material!=null);
                 data.putBoolean("diagConfigured",true);
-                boolean requestedForce=intent.getBooleanExtra(Policy.FORCE,force);
                 boolean next=intent.getBooleanExtra(Policy.SMART,smart);
                 boolean active=intent.getBooleanExtra(Policy.ENABLED,enabled);
                 boolean global=intent.getBooleanExtra(Policy.GLOBAL,globalStyle);
@@ -501,14 +488,13 @@ public final class GlassModule extends XposedModule {
                 int color=Policy.range(intent.getIntExtra(Policy.RGB,rgb),0xffffff);
                 int opacity=Policy.range(intent.getIntExtra(Policy.ALPHA,alpha),100);
                 int amount=Policy.range(intent.getIntExtra(Policy.BLUR,blur),300);
-                if (requestedForce!=force || next!=smart || active!=enabled || use!=custom || global!=globalStyle || color!=rgb || opacity!=alpha || amount!=blur) {
+                if (next!=smart || active!=enabled || use!=custom || global!=globalStyle || color!=rgb || opacity!=alpha || amount!=blur) {
                     custom=use;
                     globalStyle=global;
                     rgb=color;
                     alpha=opacity;
                     blur=amount;
-                    if (active!=enabled || requestedForce!=force) {
-                        force=requestedForce;
+                    if (active!=enabled) {
                         latest=Policy.WAITING;
                         gateAllowed=null;
                         originalGate=null;
@@ -519,7 +505,7 @@ public final class GlassModule extends XposedModule {
                     context.getSharedPreferences("com.xiaobuIME.material",0).edit()
                             .putBoolean(Policy.GLOBAL,globalStyle).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
                             .putInt(Policy.ALPHA,alpha).putInt(Policy.BLUR,blur)
-                            .putBoolean(Policy.FORCE,force).putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
+                            .putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
                     if(diag.active()) diag.event("INFO","同步设置 总开关="+enabled+" 智能圆角="+smart+" 自定义="+custom
                             +" 全局="+globalStyle+" RGB="+rgb+" 不透明度="+alpha+" 半径="+blur+"（-1 为原生）");
                     refresh(context);
@@ -532,7 +518,6 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean(Policy.SMART,smart);
                 data.putLong("start", android.os.Process.getStartElapsedRealtime());
                 data.putInt("latest", latest);
-                data.putBoolean(Policy.FORCE,force);
                 if(state==Policy.LOADED && material!=null) {
                     try {
                         readTheme(data);

@@ -6,7 +6,7 @@ final class Policy {
     // 只控制已启用的材质参数，不改变系统应用的原生材质准入和圆角。
     static boolean styleTarget(String name, boolean global, boolean thirdParty) {
         return name!=null && !name.trim().isEmpty() && !HOST.equals(name)
-                && (global || (thirdParty && eligible(name)));
+                && (global || (thirdParty && adaptiveScope(name)));
     }
     static final String CUSTOM="custom_style", RGB="style_rgb", ALPHA="style_alpha", BLUR="style_radius";
     static int range(int value,int max) {
@@ -24,13 +24,17 @@ final class Policy {
         return out;
     }
     static final String ENABLED="material_enabled";
+    static final boolean ENABLED_DEFAULT=true;
     static final String RESTART="com.xiaobuIME.material.RESTART";
     static final boolean SMART_DEFAULT=true;
-    static final String FORCE="force_material";
-    static int admission(boolean enabled, boolean force, boolean allowed, String name, Boolean system) {
-        if(enabled && force && !allowed && name!=null && !name.isEmpty()) return EXTENDED;
-        return decide(enabled,allowed,name,system);
+    // 单一开关合并原强制范围的准入策略，不再按应用来源或包名白名单筛选。
+    static int admission(boolean enabled, boolean allowed, String name) {
+        if(enabled && !allowed && name!=null && !name.trim().isEmpty()) return EXTENDED;
+        return ORIGINAL;
     }
+    // 诊断读取宿主原值时跳过覆盖；关闭总开关时所有材质条件保持原样。
+    static boolean materialOverride(boolean enabled, boolean readingRaw) { return enabled && !readingRaw; }
+    static int materialSdk(int value) { return value<40 ? 40 : value; }
     static final String SMART="smart_corners";
     static final String MODULE = "com.xiaobuIME.material";
     // 设置页只有测试框，使用独立的圆角对照策略。
@@ -50,7 +54,7 @@ final class Policy {
     static final String ACTION = "com.xiaobuIME.material.QUERY";
     static final String PERMISSION = "com.xiaobuIME.material.STATUS";
     static final String SYNC = "com.xiaobuIME.material.SYNC";
-    static final int WAITING = 0, ORIGINAL = 1, EXTENDED = 2, UNKNOWN = 3, SYSTEM = 4;
+    static final int WAITING = 0, ORIGINAL = 1, EXTENDED = 2;
     static final int LOADED = 10, SCANNING = 11, FAILED = 12;
 
     static boolean fresh(long requested, long now) {
@@ -61,15 +65,9 @@ final class Policy {
         return requested > 0 && newStart > oldStart && newStart >= requested;
     }
 
-    static boolean eligible(String name) {
+    // 仅用于智能圆角与非全局自定义样式的适用范围，不再限制材质应用准入。
+    static boolean adaptiveScope(String name) {
         return name != null && !name.trim().isEmpty() && !"android".equals(name)
             && !HOST.equals(name) && !"com.android.mms".equals(name);
-    }
-
-    // 无法确认来源时保持宿主判断，避免误改系统组件。
-    static int decide(boolean enabled, boolean allowed, String name, Boolean system) {
-        if (!enabled || allowed || !eligible(name)) return ORIGINAL;
-        if (system == null) return UNKNOWN;
-        return system ? SYSTEM : EXTENDED;
     }
 }

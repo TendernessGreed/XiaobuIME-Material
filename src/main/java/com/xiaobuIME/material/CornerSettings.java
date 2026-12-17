@@ -6,7 +6,7 @@ import android.os.ResultReceiver;
 // 输入法进程冷启动时补发设置。只发送给固定宿主，不使用请求方提供的目标或数据。
 public final class CornerSettings extends BroadcastReceiver {
     static Intent style(Context context,Intent intent,SharedPreferences options) {
-        return Diagnostics.attach(context,intent,options).putExtra(Policy.FORCE,options.getBoolean(Policy.FORCE,false))
+        return Diagnostics.attach(context,intent,options)
                 .putExtra(Policy.CUSTOM,options.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT))
                 .putExtra(Policy.GLOBAL,options.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT))
                 .putExtra(Policy.RGB,options.getInt(Policy.RGB,-1))
@@ -27,7 +27,7 @@ public final class CornerSettings extends BroadcastReceiver {
         SharedPreferences options=context.getSharedPreferences("settings",0);
         context.sendBroadcast(style(context,new Intent(Policy.ACTION).setPackage(Policy.HOST),options)
                 .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-                .putExtra(Policy.ENABLED,options.getBoolean(Policy.ENABLED,true))
+                .putExtra(Policy.ENABLED,options.getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT))
                 .putExtra(Policy.SMART,options.getBoolean(Policy.SMART,Policy.SMART_DEFAULT)).putExtra("reply",new ResultReceiver(null)));
     }
 }

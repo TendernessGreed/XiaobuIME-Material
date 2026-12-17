@@ -45,10 +45,15 @@ with ZipFile(out) as z:
     assert "com.xiaobuIME.material.RESTART" in strings
     assert "smart_corners" in strings and "setCornerRadius" in strings
     assert not any("force-stop" in s or s == "su" or "ROOT 权限" in s for s in strings)
-    assert {"killProcess", "myPid", "material_enabled", "启用通透材质"} <= set(strings)
-    assert {"智能圆角适配","强制启用通透材质（Beta）","force_material"} <= set(strings)
-    assert not {"一键修复","夜间模式","夜间模式未跟随系统，可能影响通透材质。","repair"}.intersection(strings)
-    assert "当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。" in strings
+    assert {"killProcess", "myPid", "material_enabled", "启用全局通透材质","开启全局通透材质后可用。"} <= set(strings)
+    assert {"智能圆角适配","为全部应用启用原生通透材质。\n移除输入法夜间模式限制及皮肤限制。"} <= set(strings)
+    assert {"material_sdk","material_live","material_theme"} <= set(strings)
+    assert not {"一键修复","强制启用通透材质（Beta）","force_material","强制启用",
+                "启用通透材质","当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。",
+                "当前主题不支持通透材质，请在小布输入法中切换至默认主题。",
+                "强制启用后通透材质仍未开启，请在「调试」中开启「记录日志」，复现问题后导出日志并反馈。"}.intersection(strings)
+    assert not any(t in b"".join(dexes) for t in [b"force_material",b"material_force"])
+    assert "夜间模式未跟随系统，可能影响通透材质。" not in strings and "repair" not in strings
     assert "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。" in strings
     assert module.get_class("L"+main.replace(".", "/")+";").get_superclassname() == "Lio/github/libxposed/api/XposedModule;"
     assert not any(c.get_name().startswith("Lio/github/libxposed/") for c in module.get_classes())
