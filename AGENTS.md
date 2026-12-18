@@ -14,7 +14,7 @@
 
 | 项目 | 当前配置 |
 | --- | --- |
-| 版本基线 | V1.8-dsh，versionCode 为 2612175 |
+| 版本基线 | V1.8，versionCode 为 2612180 |
 | 模块包名 | `com.xiaobuIME.material`，注意大小写 |
 | 宿主与静态作用域 | 仅 `com.oplus.keyboard` |
 | Android | minSdk 34、targetSdk 35、compileSdk 37.1，仅 arm64-v8a |
@@ -72,11 +72,11 @@ python test/compat.py "/path/to/keyboard.apk"
 
 ### 实机回归
 
-仅在用户授权的测试设备上执行。先确认目标设备与签名。签名不一致时不要擅自卸载已有应用。以下为 V1.8-dsh 示例，多台设备时用 `adb -s <设备序列号>` 指定设备。
+仅在用户授权的测试设备上执行。先确认目标设备与签名。签名不一致时不要擅自卸载已有应用。以下为 V1.8 示例，多台设备时用 `adb -s <设备序列号>` 指定设备。
 
 ```sh
 adb devices
-adb install -r build/XiaobuIME-Material-v1.8-dsh-arm64-v8a.apk
+adb install -r build/XiaobuIME-Material-v1.8-arm64-v8a.apk
 adb shell am start -n com.xiaobuIME.material/.StatusActivity
 ```
 

@@ -19,7 +19,7 @@ ns = "{http://schemas.android.com/apk/res/android}"
 assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
 assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
 assert manifest.find("application").get(ns+"description")
-assert apk.get_androidversion_name()=="1.8-dsh" and int(apk.get_androidversion_code())==2612175
+assert apk.get_androidversion_name()=="1.8" and int(apk.get_androidversion_code())==2612180
 assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
 assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
 with ZipFile(out) as z:
