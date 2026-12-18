@@ -9,8 +9,15 @@ import android.inputmethodservice.InputMethodService;
 import android.view.ViewGroup;
 import android.text.InputType;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import io.github.libxposed.api.XposedModule;
 
 public final class GlassModule extends XposedModule {
@@ -23,6 +30,10 @@ public final class GlassModule extends XposedModule {
     private final ThreadLocal<Integer> drawing=new ThreadLocal<>();
     private static final String TAG = "XiaobuMaterial";
     private volatile int state = Policy.SCANNING;
+    private volatile Collection<String> nativeAllowlist;
+    private volatile Set<String> nativeAllowlistBaseline=Collections.emptySet();
+    private final Set<String> addedToAllowlist=new HashSet<>();
+    private volatile String allowlistStatus="未检查";
 
     private final Diagnostics diag=new Diagnostics();
     private volatile boolean paramsHook, edgeHook;
@@ -64,12 +75,11 @@ public final class GlassModule extends XposedModule {
         catch (RuntimeException | LinkageError e) { diag.failure("框架信息",e); }
         SharedPreferences saved=app.getSharedPreferences(Policy.MODULE,0);
         globalStyle=saved.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT);
-        force=saved.getBoolean(Policy.FORCE,false);
         custom=saved.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT);
         rgb=saved.getInt(Policy.RGB,-1);
         alpha=saved.getInt(Policy.ALPHA,-1);
         blur=saved.getInt(Policy.BLUR,-1);
-        enabled=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.ENABLED,true);
+        enabled=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT);
         smart=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.SMART,Policy.SMART_DEFAULT);
         try {
             // 只接受本模块签名权限的设置与查询，回复不含包名或输入内容。
@@ -88,7 +98,6 @@ public final class GlassModule extends XposedModule {
 
     private void install(Context app, ClassLoader loader) {
         try {
-            PackageManager pm = app.getPackageManager();
             ApplicationInfo info = app.getApplicationInfo();
             java.util.List<String> files = new java.util.ArrayList<>();
             files.add(info.sourceDir);
@@ -97,7 +106,7 @@ public final class GlassModule extends XposedModule {
             MaterialFinder.Match found = MaterialFinder.findWithReport(report,files.toArray(new String[0]));
             if(found!=null) report.append("\n准入=").append(found.gate).append("\n状态=").append(found.check)
                     .append("\n键盘背景=").append(found.corners).append("\n轮廓=").append(found.edge)
-                    .append("\n材质写入=").append(found.style);
+                    .append("\n材质写入=").append(found.style).append("\n原生名单候选=").append(found.allowlists);
             diag.hooks=report.toString();
             diag.event("INFO",diag.hooks);
             if (found == null) {
@@ -108,6 +117,9 @@ public final class GlassModule extends XposedModule {
             Method gate=loader.loadClass(found.gate.owner).getDeclaredMethod(found.gate.name, EditorInfo.class);
             if (gate.getReturnType()!=boolean.class) throw new NoSuchMethodException();
             gate.setAccessible(true);
+            findNativeAllowlist(loader,found.allowlists);
+            // 会话建立前的诊断事件会被丢弃，因此把名单结果并入启动摘要，便于报告和状态查询读取。
+            if(diag.hooks!=null) diag.hooks=diag.hooks+"\n原生名单="+allowlistStatus;
             // 读状态的接口和主功能独立，缺少前者时仍可扩展材质。
             if (found.check!=null) {
                 try {
@@ -128,30 +140,23 @@ public final class GlassModule extends XposedModule {
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("调用点反优化",ignored); }
             }
             hook(gate).setId("xiaobu_material_app").intercept(chain -> {
-                Object original = chain.proceed();
-                if (!enabled && !diag.active()) return original;
                 EditorInfo editor = (EditorInfo) chain.getArg(0);
                 String name = editor == null ? null : editor.packageName;
-                boolean allowed = Boolean.TRUE.equals(original);
-                Boolean system = null;
-                if ((!allowed && Policy.eligible(name)) || (diag.active() && name!=null)) {
-                    try {
-                        ApplicationInfo ai = pm.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0));
-                        system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
-                                | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
-                    } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { diag.failure("应用类型判断",ignored); }
-                }
-                int decision = Policy.admission(enabled,force,allowed,name,system);
-                originalGate=allowed;
-                gateAllowed=allowed || decision==Policy.EXTENDED;
+                if (enabled) addNativeAllowlist(name);
+                Object original = chain.proceed();
+                if (!enabled && !diag.active()) return original;
+                Boolean allowed = original instanceof Boolean ? (Boolean) original : null;
+                int decision = Policy.admission(enabled,allowed,name);
+                originalGate=Boolean.TRUE.equals(allowed);
+                gateAllowed=originalGate || decision==Policy.EXTENDED;
                 latest = decision;
-                if(diag.active()) diag.event("INFO","准入 应用类型="+(system==null?"未知":system?"系统":"第三方")
-                        +" 总开关="+enabled+" 原生允许="+allowed+" 模块放行="+(decision==Policy.EXTENDED)
-                        +" 最终允许="+(allowed || decision==Policy.EXTENDED)+" 决策码="+decision);
+                if(diag.active()) diag.event("INFO","准入 总开关="+enabled+" 原生允许="+allowed
+                        +" 模块放行="+(decision==Policy.EXTENDED)
+                        +" 最终允许="+(originalGate || decision==Policy.EXTENDED)+" 决策码="+decision);
                 if (decision == Policy.EXTENDED) return Boolean.TRUE;
                 return original;
             });
-            installForce(material);
+            installMaterialOverrides(material);
             state = Policy.LOADED;
             diag.event("INFO","材质判断 Hook 成功");
             try {
@@ -175,7 +180,7 @@ public final class GlassModule extends XposedModule {
     private void scene(Context app, EditorInfo editor) {
         styleTarget=enabled && editor!=null && Policy.styleTarget(editor.packageName,globalStyle,false);
         radius=-1;
-        if (!enabled || editor==null || !Policy.eligible(editor.packageName)) return;
+        if (!enabled || editor==null || !Policy.adaptiveScope(editor.packageName)) return;
         try {
             ApplicationInfo info=app.getPackageManager().getApplicationInfo(editor.packageName,
                     PackageManager.ApplicationInfoFlags.of(0));
@@ -295,11 +300,118 @@ public final class GlassModule extends XposedModule {
         new Handler(Looper.getMainLooper()).post(()->refresh(app));
     }
 
+    // 优先使用 DEX 定位到的宿主静态集合；值、包名标记或可写性任一不符时只记录并保留准入覆盖。
+    private void findNativeAllowlist(ClassLoader loader,List<MaterialFinder.FieldRef> candidates) {
+        allowlistStatus="未找到可修改的原生名单";
+        int candidatesRead=0,collections=0;
+        for(MaterialFinder.FieldRef ref:candidates) {
+            try {
+                Field field=loader.loadClass(ref.owner).getDeclaredField(ref.name);
+                candidatesRead++;
+                if(!Modifier.isStatic(field.getModifiers())) continue;
+                Class<?> declared=field.getType();
+                if(declared!=Object.class && !Collection.class.isAssignableFrom(declared) && !Iterable.class.isAssignableFrom(declared)) continue;
+                field.setAccessible(true);
+                Object value=field.get(null);
+                if(!(value instanceof Collection)) continue;
+                collections++;
+                Collection<?> checked=(Collection<?>)value;
+                boolean matches;
+                synchronized(checked) { matches=Policy.isNativeAllowlist(checked); }
+                if(!matches) continue;
+                @SuppressWarnings("unchecked")
+                Collection<String> list=(Collection<String>)value;
+                Set<String> baseline;
+                synchronized(list) {
+                    baseline=new HashSet<>(list);
+                    addedToAllowlist.clear();
+                    nativeAllowlistBaseline=baseline;
+                    nativeAllowlist=list;
+                }
+                allowlistStatus="已接入 "+ref;
+                diag.event("INFO","宿主原生模糊应用名单已接入 "+ref);
+                return;
+            } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
+                allowlistStatus="读取候选失败 "+ref+" "+e.getClass().getSimpleName();
+                diag.failure("宿主原生模糊应用名单",e);
+            }
+        }
+        allowlistStatus=candidatesRead==0?"宿主未提供名单候选字段"
+                :collections==0?"宿主候选字段不是集合，保留准入覆盖"
+                :"宿主原生准入为固定判断，无名单集合可修改，保留准入覆盖";
+        diag.event("INFO","LSP 未定位到宿主原生模糊应用名单："+allowlistStatus);
+    }
+
+    private void addNativeAllowlist(String name) {
+        Collection<String> list=nativeAllowlist;
+        if(!enabled || list==null || !Policy.packageName(name)) return;
+        boolean added=false;
+        try {
+            synchronized(list) {
+                if(!enabled || list!=nativeAllowlist || list.contains(name) || nativeAllowlistBaseline.contains(name)) return;
+                added=list.add(name);
+                if(added) addedToAllowlist.add(name);
+            }
+        } catch(RuntimeException | LinkageError e) {
+            nativeAllowlist=null;
+            allowlistStatus="写入失败，后续不再修改";
+            diag.failure("写入宿主原生模糊应用名单",e);
+            return;
+        }
+        if(added) diag.event("INFO","已加入宿主原生模糊应用名单");
+    }
+
+    private void removeAddedAllowlist() {
+        Collection<String> list=nativeAllowlist;
+        if(list==null || addedToAllowlist.isEmpty()) return;
+        try {
+            synchronized(list) {
+                for(String name:new ArrayList<>(addedToAllowlist))
+                    if(!nativeAllowlistBaseline.contains(name)) list.remove(name);
+                addedToAllowlist.clear();
+            }
+        } catch(RuntimeException | LinkageError e) {
+            nativeAllowlist=null;
+            allowlistStatus="移除失败，后续不再修改";
+            diag.failure("移除宿主原生模糊应用名单",e);
+        }
+    }
+
     private void installCorners(Context app,ClassLoader loader,MaterialFinder.Match match)
             throws ReflectiveOperationException {
         InputMethodService service=ime.get();
+        if(service!=null) {
+            for (String name:new String[]{"onStartInput","onStartInputView"}) {
+                Method start=service.getClass().getMethod(name,EditorInfo.class,boolean.class);
+                hook(start).setId("xiaobu_lifecycle_"+name).intercept(chain -> {
+                    EditorInfo editor=(EditorInfo)chain.getArg(0);
+                    addNativeAllowlist(editor==null?null:editor.packageName);
+                    if(match.corners==null) return chain.proceed();
+                    if(diag.active()) diag.event("INFO","输入服务 "+name);
+                    int old=radius;
+                    scene(app,editor);
+                    Object result=chain.proceed();
+                    if (old!=radius || name.equals("onStartInputView"))
+                        new Handler(Looper.getMainLooper()).post(()->{
+                            refresh(app);
+                            if(name.equals("onStartInputView") && material!=null) {
+                                inputSeen=true;
+                                if(diag.active()) try {
+                                    Bundle snapshot=new Bundle();
+                                    readTheme(snapshot);
+                                    inspect(snapshot);
+                                } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
+                                    diag.failure("输入时材质诊断",e);
+                                }
+                            }
+                        });
+                    return result;
+                });
+            }
+        }
         if (match.corners==null || service==null) {
-            diag.error="LSP 未定位到唯一键盘背景，保留原生圆角"; diag.event("WARN",diag.error); log(Log.WARN,TAG,"未定位到唯一键盘背景，保留原生圆角");
+            diag.error=match.corners==null?"LSP 未定位到唯一键盘背景，保留原生圆角":"LSP 未取得输入法服务，保留原生圆角";
+            diag.event("WARN",diag.error); log(Log.WARN,TAG,diag.error);
             return;
         }
         Method m=loader.loadClass(match.corners.owner).getDeclaredMethod(match.corners.name);
@@ -338,30 +450,6 @@ public final class GlassModule extends XposedModule {
             });
             edgeHook=true;
         }
-        for (String name:new String[]{"onStartInput","onStartInputView"}) {
-            Method start=service.getClass().getMethod(name,EditorInfo.class,boolean.class);
-            hook(start).setId("xiaobu_corner_"+name).intercept(chain -> {
-                if(diag.active()) diag.event("INFO","输入服务 "+name);
-                int old=radius;
-                scene(app,(EditorInfo)chain.getArg(0));
-                Object result=chain.proceed();
-                if (old!=radius || name.equals("onStartInputView"))
-                    new Handler(Looper.getMainLooper()).post(()->{
-                        refresh(app);
-                        if(name.equals("onStartInputView") && material!=null) {
-                            inputSeen=true;
-                            if(diag.active()) try {
-                                Bundle snapshot=new Bundle();
-                                readTheme(snapshot);
-                                inspect(snapshot);
-                            } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
-                                diag.failure("输入时材质诊断",e);
-                            }
-                        }
-                    });
-                return result;
-            });
-        }
         try { deoptimize(m); } catch (RuntimeException ignored) { diag.failure("圆角反优化",ignored); }
         hook(m).setId("xiaobu_corner_background").intercept(chain -> {
             if (Looper.myLooper()!=Looper.getMainLooper()) return chain.proceed();
@@ -380,7 +468,7 @@ public final class GlassModule extends XposedModule {
         return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == result;
     }
 
-    private volatile boolean force, inputSeen;
+    private volatile boolean inputSeen;
     private void readTheme(Bundle data) {
         if(!MaterialConditions.known(material)) return;
         ClassLoader loader=material.getDeclaringClass().getClassLoader();
@@ -392,8 +480,8 @@ public final class GlassModule extends XposedModule {
     private final ThreadLocal<Boolean> probing=new ThreadLocal<>();
     private final ThreadLocal<Boolean> raw=new ThreadLocal<>();
 
-    private boolean forcing() {
-        return enabled && force && raw.get()==null;
+    private boolean overriding() {
+        return Policy.materialOverride(enabled,raw.get()!=null);
     }
 
     // 仅限已识别的材质调用链，避免改写输入法其他功能的系统版本判断。
@@ -406,7 +494,7 @@ public final class GlassModule extends XposedModule {
         return false;
     }
 
-    private void installForce(Method check) {
+    private void installMaterialOverrides(Method check) {
         if(!MaterialConditions.known(check)) return;
         Class<?> type=check.getDeclaringClass();
         ClassLoader loader=type.getClassLoader();
@@ -416,11 +504,12 @@ public final class GlassModule extends XposedModule {
                 Object value;
                 try { value=chain.proceed(); }
                 catch(RuntimeException | LinkageError e) {
-                    if(!forcing() || !(materialCaller() || probing.get()!=null)) throw e;
+                    if(!overriding() || !(materialCaller() || probing.get()!=null)) throw e;
                     diag.failure("系统版本不可用，按40尝试",e);
                     return 40;
                 }
-                if(forcing() && (Integer)value<40 && (materialCaller() || probing.get()!=null)) return 40;
+                if(overriding() && (materialCaller() || probing.get()!=null))
+                    return Policy.materialSdk((Integer)value);
                 return value;
             });
         } catch(Exception | LinkageError e) { diag.failure("厂商版本适配",e); }
@@ -431,18 +520,15 @@ public final class GlassModule extends XposedModule {
             if(live==null) throw new IllegalStateException("材质开关尚未初始化");
             Method get=field.getType().getMethod("getValue");
             hook(get).setId("material_live").intercept(chain->{
-                if(enabled && force && raw.get()==null && chain.getThisObject()==live) return Boolean.TRUE;
+                if(overriding() && chain.getThisObject()==live) return Boolean.TRUE;
                 return chain.proceed();
             });
         } catch(Exception | LinkageError e) { diag.failure("材质开关适配",e); }
         try {
             Method theme=type.getDeclaredMethod("c");
             if(isStatic(theme,boolean.class)) hook(theme).setId("material_theme").intercept(chain->{
-                // 总开关开启时只检查主题能力，诊断读取仍走宿主原始判断。
-                if(enabled && raw.get()==null) {
-                    Boolean support=MaterialConditions.support(loader);
-                    if(support!=null) return support;
-                }
+                // 总开关同时解除夜间模式及主题/皮肤限制，诊断读取仍走宿主原始判断。
+                if(overriding()) return Boolean.TRUE;
                 return chain.proceed();
             });
             deoptimize(check);
@@ -461,7 +547,7 @@ public final class GlassModule extends XposedModule {
         probing.set(true);
         String effective;
         try { effective=MaterialConditions.read(material,gateAllowed,current); } finally { probing.remove(); }
-        String detail="强制="+forcing()+" 夜间模式="+data.getString("night","未知")
+        String detail="全局覆盖="+overriding()+" 夜间模式="+data.getString("night","未知")
                 +" 主题支持="+data.get("support")+" 原生读取（f.c 为当前字段） "+before
                 +" 生效读取 "+effective;
         data.putString("conditions",detail);
@@ -493,7 +579,6 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean("diagParams",paramsHook);
                 data.putBoolean("diagCheck",material!=null);
                 data.putBoolean("diagConfigured",true);
-                boolean requestedForce=intent.getBooleanExtra(Policy.FORCE,force);
                 boolean next=intent.getBooleanExtra(Policy.SMART,smart);
                 boolean active=intent.getBooleanExtra(Policy.ENABLED,enabled);
                 boolean global=intent.getBooleanExtra(Policy.GLOBAL,globalStyle);
@@ -501,25 +586,25 @@ public final class GlassModule extends XposedModule {
                 int color=Policy.range(intent.getIntExtra(Policy.RGB,rgb),0xffffff);
                 int opacity=Policy.range(intent.getIntExtra(Policy.ALPHA,alpha),100);
                 int amount=Policy.range(intent.getIntExtra(Policy.BLUR,blur),300);
-                if (requestedForce!=force || next!=smart || active!=enabled || use!=custom || global!=globalStyle || color!=rgb || opacity!=alpha || amount!=blur) {
+                if (next!=smart || active!=enabled || use!=custom || global!=globalStyle || color!=rgb || opacity!=alpha || amount!=blur) {
                     custom=use;
                     globalStyle=global;
                     rgb=color;
                     alpha=opacity;
                     blur=amount;
-                    if (active!=enabled || requestedForce!=force) {
-                        force=requestedForce;
+                    if (active!=enabled) {
                         latest=Policy.WAITING;
                         gateAllowed=null;
                         originalGate=null;
                         inputSeen=false;
                     }
                     enabled=active;
+                    if(!enabled) removeAddedAllowlist();
                     smart=next;
                     context.getSharedPreferences("com.xiaobuIME.material",0).edit()
                             .putBoolean(Policy.GLOBAL,globalStyle).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
                             .putInt(Policy.ALPHA,alpha).putInt(Policy.BLUR,blur)
-                            .putBoolean(Policy.FORCE,force).putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
+                            .putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
                     if(diag.active()) diag.event("INFO","同步设置 总开关="+enabled+" 智能圆角="+smart+" 自定义="+custom
                             +" 全局="+globalStyle+" RGB="+rgb+" 不透明度="+alpha+" 半径="+blur+"（-1 为原生）");
                     refresh(context);
@@ -532,7 +617,7 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean(Policy.SMART,smart);
                 data.putLong("start", android.os.Process.getStartElapsedRealtime());
                 data.putInt("latest", latest);
-                data.putBoolean(Policy.FORCE,force);
+                data.putString("allowlist", allowlistStatus);
                 if(state==Policy.LOADED && material!=null) {
                     try {
                         readTheme(data);

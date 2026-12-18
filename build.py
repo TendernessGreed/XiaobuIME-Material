@@ -16,14 +16,15 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--sign",action="store_true",help="使用本机私钥签名")
 options = parser.parse_args()
 gradle = root/("gradlew.bat" if ext else "gradlew")
-out = build / "XiaobuIME-Material-v1.7-arm64-v8a.apk"
+out = build / "XiaobuIME-Material-v1.8-arm64-v8a.apk"
 def run(*args):
     subprocess.run(list(map(str,args)),check=True)
 
 run(gradle,"assembleRelease")
 with tempfile.TemporaryDirectory(dir=build) as work:
     w = Path(work)
-    run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,"src/main/java/com/xiaobuIME/material/Policy.java","test/PolicyTest.java")
+    run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,"src/main/java/com/xiaobuIME/material/Policy.java",
+        "src/main/java/com/xiaobuIME/material/MaterialFinder.java","test/PolicyTest.java")
     run(java,"-cp",w,"com.xiaobuIME.material.PolicyTest")
     sources=root/"src/main/java/com/xiaobuIME/material"
     run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,sources/"LogStore.java",sources/"LspImport.java","test/LogTest.java")

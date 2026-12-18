@@ -2,11 +2,53 @@ package com.xiaobuIME.material;
 
 public final class PolicyTest {
     public static void main(String[] args) {
-        if(Policy.admission(true,true,false,"com.android.settings",true)!=Policy.EXTENDED ||
-           Policy.admission(true,true,false,"com.demo",false)!=Policy.EXTENDED ||
-           Policy.admission(false,true,false,"com.demo",false)!=Policy.ORIGINAL ||
-           Policy.admission(true,false,false,"com.android.settings",true)!=Policy.SYSTEM)
-            throw new AssertionError("强制放行策略错误");
+        int admissionCases=0;
+        for (String name : new String[]{"com.android.settings","com.demo",Policy.HOST,"android",
+                "com.android.mms","com.oplus.notes"," com.example.padded "}) {
+            if (Policy.admission(true,false,name)!=Policy.EXTENDED
+                    || Policy.admission(true,true,name)!=Policy.ORIGINAL
+                    || Policy.admission(false,false,name)!=Policy.ORIGINAL
+                    || Policy.admission(false,true,name)!=Policy.ORIGINAL)
+                throw new AssertionError("全局材质准入策略错误: "+name);
+            admissionCases++;
+        }
+        for (String name : new String[]{null,""," ","\t"}) {
+            if (Policy.admission(true,false,name)!=Policy.ORIGINAL
+                    || Policy.admission(true,true,name)!=Policy.ORIGINAL)
+                throw new AssertionError("无效包名不应被放行");
+            admissionCases++;
+        }
+        if (Policy.admission(true,null,"com.demo")!=Policy.ORIGINAL
+                || Policy.admission(false,null,"com.demo")!=Policy.ORIGINAL)
+            throw new AssertionError("宿主原结果不是 Boolean.FALSE 时应沿用原结果");
+        java.util.Set<String> allowlist=new java.util.HashSet<>(Policy.ALLOWLIST_MARKERS);
+        if (!Policy.isNativeAllowlist(allowlist) || !Policy.packageName("com.demo")
+                || Policy.packageName(null) || Policy.packageName(" \t"))
+            throw new AssertionError("原生模糊应用名单识别错误");
+        for (String name : Policy.ALLOWLIST_MARKERS) {
+            java.util.Set<String> single=new java.util.HashSet<>();
+            single.add("com.example.unrelated");
+            single.add(name);
+            if (!Policy.isNativeAllowlist(single)) throw new AssertionError("原生模糊应用名单应接受任一基准包名: "+name);
+        }
+        if (Policy.isNativeAllowlist(null) || Policy.isNativeAllowlist(new java.util.HashSet<String>())
+                || Policy.isNativeAllowlist(java.util.Arrays.asList("com.example.unrelated"))
+                || Policy.isNativeAllowlist(java.util.Arrays.asList("com.android.settings")))
+            throw new AssertionError("缺少基准包名的集合不应匹配");
+        if (!Policy.materialOverride(true,false) || Policy.materialOverride(true,true)
+                || Policy.materialOverride(false,false) || Policy.materialOverride(false,true))
+            throw new AssertionError("全局覆盖开关或原生诊断读取错误");
+        if (!Policy.ENABLED_DEFAULT) throw new AssertionError("全局通透材质应默认开启");
+        MaterialFinder.FieldRef field=new MaterialFinder.FieldRef("Lcom/oplus/keyboard/base/util/f;","a","Ljava/lang/Object;");
+        if (!"com.oplus.keyboard.base.util.f".equals(field.owner) || !"a".equals(field.name)
+                || !"Ljava/lang/Object;".equals(field.type))
+            throw new AssertionError("名单字段引用应剥离类型描述符并保留字段类型");
+        MaterialFinder.FieldRef plain=new MaterialFinder.FieldRef("java.lang.Boolean","TRUE","Ljava/lang/Boolean;");
+        if (!"java.lang.Boolean".equals(plain.owner)) throw new AssertionError("非描述符类名应原样保留");
+        for (int value : new int[]{-1,0,39})
+            if (Policy.materialSdk(value)!=40) throw new AssertionError("低版本 Oplus SDK 应按 40 继续");
+        for (int value : new int[]{40,41,100})
+            if (Policy.materialSdk(value)!=value) throw new AssertionError("不低于 40 的 Oplus SDK 应保持原值");
         if (!Policy.CUSTOM_DEFAULT || !Policy.GLOBAL_DEFAULT) throw new AssertionError("自定义样式和全局生效应默认开启");
         if (!Policy.SMART_DEFAULT) throw new AssertionError("智能圆角应默认开启");
         for (boolean global : new boolean[]{false,true}) {
@@ -17,20 +59,6 @@ public final class PolicyTest {
                     || Policy.styleTarget(null,global,false)
                     || Policy.styleTarget(" ",global,true))
                 throw new AssertionError("样式作用范围错误");
-        }
-        int cases = 0;
-        for (String name : new String[]{null,""," ","com.oplus.keyboard","android","com.android.mms","com.example.chat"}) {
-            for (Boolean system : new Boolean[]{null,true,false}) {
-                for (boolean original : new boolean[]{false,true}) {
-                    int got = Policy.decide(true,original,name,system);
-                    if (Policy.decide(false,original,name,system)!=Policy.ORIGINAL)
-                        throw new AssertionError("总开关关闭时改变材质");
-                    boolean change = !original && "com.example.chat".equals(name) && Boolean.FALSE.equals(system);
-                    if (change != (got == Policy.EXTENDED)) throw new AssertionError(name);
-                    if (original && got != Policy.ORIGINAL) throw new AssertionError("覆盖原生判断");
-                    cases++;
-                }
-            }
         }
         if (!Policy.fresh(100,2599) || Policy.fresh(100,2600) || Policy.fresh(0,10)
                 || Policy.fresh(200,100)) throw new AssertionError("请求有效期");
@@ -61,6 +89,6 @@ public final class PolicyTest {
             || !java.util.Arrays.equals(origin,new float[]{0.25f,0.5f,1f,0.6f})
             || Policy.range(301,300)!=-1 || Policy.range(300,300)!=300 || Policy.range(-2,100)!=-1)
             throw new AssertionError("材质颜色、透明度或参数范围错误");
-        System.out.println("PASS: " + (cases*2) + " policy + 8 restart + 160 corner + 8 style checks");
+        System.out.println("PASS: " + admissionCases + " admission + allowlist + 10 override/SDK + 8 restart + 160 corner + 8 style checks");
     }
 }

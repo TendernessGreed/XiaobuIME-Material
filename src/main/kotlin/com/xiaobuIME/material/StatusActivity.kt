@@ -72,7 +72,6 @@ class StatusActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("settings",0) }
     private val icon by lazy { ComponentName(this, "$packageName.Launcher") }
     private var enabled by mutableStateOf(true)
-    private var force by mutableStateOf(false)
     private var smart by mutableStateOf(Policy.SMART_DEFAULT)
     private var globalStyle by mutableStateOf(Policy.GLOBAL_DEFAULT)
     private var custom by mutableStateOf(Policy.CUSTOM_DEFAULT)
@@ -150,8 +149,7 @@ class StatusActivity : ComponentActivity() {
         enableEdgeToEdge()
         updateImage()
         logEnd=SystemClock.elapsedRealtime()+Diagnostics.remaining(this,prefs)
-        enabled=prefs.getBoolean(Policy.ENABLED,true)
-        force=prefs.getBoolean(Policy.FORCE,false)
+        enabled=prefs.getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT)
         smart=prefs.getBoolean(Policy.SMART,Policy.SMART_DEFAULT)
         globalStyle=prefs.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT)
         custom=prefs.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT)
@@ -329,7 +327,7 @@ class StatusActivity : ComponentActivity() {
                         outcome="已确认小布输入法新进程接入。"
                     }
                     status=when {
-                        !data.containsKey(Policy.ENABLED) || (code==Policy.LOADED && !data.containsKey(Policy.FORCE)) -> Status("模块待更新","请重启小布输入法以应用新版设置。",Amber,true)
+                        !data.containsKey(Policy.ENABLED) -> Status("模块待更新","请重启小布输入法以应用新版设置。",Amber,true)
                         code==Policy.SCANNING -> Status("正在识别","正在检查材质接口。",Blue,true)
                         code!=Policy.LOADED -> Status("未工作","未找到匹配的材质接口。",Amber,true)
                         else -> Status("模块运行中",null,Green,true,!data.getBoolean("cornersReady"))
@@ -405,11 +403,9 @@ class StatusActivity : ComponentActivity() {
     }
     @Composable private fun Panel() {
         val info=diagnostics?.takeIf { diagnosticState==Policy.LOADED }
-        val forced=enabled && force && info?.getBoolean(Policy.FORCE)==true
         val internal=info?.takeIf { it.containsKey("material") }?.getBoolean("material")
-        val warnSkin=enabled && info?.containsKey("support")==true && !info.getBoolean("support")
-        val failed=forced && internal==false
-        val warn=warnSkin || failed
+        val failed=enabled && internal==false
+        val warn=failed
         val base=paper
         val cyan=if(dark) Color(0xFF163E53) else Color(0xFFD6F3FF)
         val violet=if(dark) Color(0xFF393556) else Color(0xFFE3DFFF)
@@ -440,8 +436,7 @@ class StatusActivity : ComponentActivity() {
                     .background(if(dark) Color(0xFF422E1F) else Color(0xFFFFF4E5),RoundedCornerShape(15.dp))
                     .padding(12.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     val warning=if(dark) Color(0xFFFFBD70) else Color(0xFF934900)
-                    if(warnSkin) Label("当前主题不支持通透材质，请在小布输入法中切换至默认主题。",13,warning)
-                    if(failed) Label("强制启用后通透材质仍未开启，请在「调试」中开启「记录日志」，复现问题后导出日志并反馈。",13,warning)
+                    if(failed) Label("启用全局通透材质后通透材质仍未开启，请在「调试」中开启「记录日志」，复现问题后导出日志并反馈。",13,warning)
                 }
             }
         }
@@ -594,7 +589,7 @@ class StatusActivity : ComponentActivity() {
             }
         }
         val warning=when {
-            !enabled -> "请先在首页启用通透材质。"
+            !enabled -> "请先在首页启用全局通透材质。"
             active && !status.connected -> "连接小布输入法后同步样式。"
             active && styleReady==false -> "当前输入法未接入样式接口，请确认已重启输入法。"
             else -> null
@@ -726,25 +721,19 @@ class StatusActivity : ComponentActivity() {
                 InputTest(0)
                 Section("模块设置")
                 Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
-                    Setting("启用通透材质",enabled) {
+                    Setting("启用全局通透材质",enabled) {
                         enabled=it
                         prefs.edit().putBoolean(Policy.ENABLED,it).apply()
                         refresh()
                     }
-                    DividerLine()
-                    Setting("强制启用通透材质（Beta）",force,enabled) {
-                        force=it
-                        prefs.edit().putBoolean(Policy.FORCE,it).apply()
-                        refresh()
-                    }
-                    Label("当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。",13,muted,mod=Modifier.padding(bottom=14.dp))
+                    Label("为全部应用启用原生通透材质。\n移除输入法夜间模式限制及皮肤限制。",13,muted,mod=Modifier.padding(bottom=14.dp))
                     DividerLine()
                     Setting("智能圆角适配",smart,enabled) {
                         smart=it
                         prefs.edit().putBoolean(Policy.SMART,it).apply()
                         refresh()
                     }
-                    Label(when { !enabled -> "开启通透材质后可用。"; smart -> SMART_NOTE; else -> "第三方应用中的全宽键盘统一使用直角。" },
+                    Label(when { !enabled -> "开启全局通透材质后可用。"; smart -> SMART_NOTE; else -> "第三方应用中的全宽键盘统一使用直角。" },
                         13,muted,mod=Modifier.padding(bottom=14.dp))
                     if(status.warning && enabled) Label("当前版本未识别到键盘圆角，暂时沿用原生样式。",13,Amber,mod=Modifier.padding(bottom=12.dp))
                     DividerLine()
@@ -801,4 +790,3 @@ class StatusActivity : ComponentActivity() {
         }
     }
 }
-

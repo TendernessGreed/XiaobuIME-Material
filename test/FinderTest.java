@@ -12,6 +12,8 @@ public final class FinderTest {
             || hit.callers.size()!=2) throw new AssertionError("识别失败");
         System.out.println(hit.gate + " " + hit.callers + " " + hit.check);
         if (args.length==3) {
+            System.out.println("原生名单候选 "+hit.allowlists);
+            if (hit.allowlists.isEmpty()) throw new AssertionError("原生名单候选字段缺失");
             System.out.println("圆角 "+hit.corners+" 边缘 "+hit.edge);
             if (hit.style==null) throw new AssertionError("样式接口缺失");
             System.out.println("样式 "+hit.style);
