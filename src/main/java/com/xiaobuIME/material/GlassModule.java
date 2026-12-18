@@ -118,6 +118,8 @@ public final class GlassModule extends XposedModule {
             if (gate.getReturnType()!=boolean.class) throw new NoSuchMethodException();
             gate.setAccessible(true);
             findNativeAllowlist(loader,found.allowlists);
+            // 会话建立前的诊断事件会被丢弃，因此把名单结果并入启动摘要，便于报告和状态查询读取。
+            if(diag.hooks!=null) diag.hooks=diag.hooks+"\n原生名单="+allowlistStatus;
             // 读状态的接口和主功能独立，缺少前者时仍可扩展材质。
             if (found.check!=null) {
                 try {
@@ -301,15 +303,18 @@ public final class GlassModule extends XposedModule {
     // 优先使用 DEX 定位到的宿主静态集合；值、包名标记或可写性任一不符时只记录并保留准入覆盖。
     private void findNativeAllowlist(ClassLoader loader,List<MaterialFinder.FieldRef> candidates) {
         allowlistStatus="未找到可修改的原生名单";
+        int candidatesRead=0,collections=0;
         for(MaterialFinder.FieldRef ref:candidates) {
             try {
                 Field field=loader.loadClass(ref.owner).getDeclaredField(ref.name);
+                candidatesRead++;
                 if(!Modifier.isStatic(field.getModifiers())) continue;
                 Class<?> declared=field.getType();
                 if(declared!=Object.class && !Collection.class.isAssignableFrom(declared) && !Iterable.class.isAssignableFrom(declared)) continue;
                 field.setAccessible(true);
                 Object value=field.get(null);
                 if(!(value instanceof Collection)) continue;
+                collections++;
                 Collection<?> checked=(Collection<?>)value;
                 boolean matches;
                 synchronized(checked) { matches=Policy.isNativeAllowlist(checked); }
@@ -327,11 +332,14 @@ public final class GlassModule extends XposedModule {
                 diag.event("INFO","宿主原生模糊应用名单已接入 "+ref);
                 return;
             } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
-                allowlistStatus="读取候选失败 "+ref;
+                allowlistStatus="读取候选失败 "+ref+" "+e.getClass().getSimpleName();
                 diag.failure("宿主原生模糊应用名单",e);
             }
         }
-        diag.event("WARN","LSP 未定位到宿主原生模糊应用名单，保留准入覆盖");
+        allowlistStatus=candidatesRead==0?"宿主未提供名单候选字段"
+                :collections==0?"宿主候选字段不是集合，保留准入覆盖"
+                :"宿主原生准入为固定判断，无名单集合可修改，保留准入覆盖";
+        diag.event("INFO","LSP 未定位到宿主原生模糊应用名单："+allowlistStatus);
     }
 
     private void addNativeAllowlist(String name) {

@@ -32,7 +32,9 @@ final class MaterialFinder {
     static final class FieldRef {
         final String owner, name, type;
         FieldRef(String type, String name, String descriptor) {
-            this.owner=type.replace('/','.'); this.name=name; this.type=descriptor;
+            this.owner=(type.startsWith("L") && type.endsWith(";")
+                    ? type.substring(1,type.length()-1) : type).replace('/','.');
+            this.name=name; this.type=descriptor;
         }
         public String toString() { return owner+"#"+name+":"+type; }
         public boolean equals(Object other) {

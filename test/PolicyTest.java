@@ -39,6 +39,12 @@ public final class PolicyTest {
                 || Policy.materialOverride(false,false) || Policy.materialOverride(false,true))
             throw new AssertionError("全局覆盖开关或原生诊断读取错误");
         if (!Policy.ENABLED_DEFAULT) throw new AssertionError("全局通透材质应默认开启");
+        MaterialFinder.FieldRef field=new MaterialFinder.FieldRef("Lcom/oplus/keyboard/base/util/f;","a","Ljava/lang/Object;");
+        if (!"com.oplus.keyboard.base.util.f".equals(field.owner) || !"a".equals(field.name)
+                || !"Ljava/lang/Object;".equals(field.type))
+            throw new AssertionError("名单字段引用应剥离类型描述符并保留字段类型");
+        MaterialFinder.FieldRef plain=new MaterialFinder.FieldRef("java.lang.Boolean","TRUE","Ljava/lang/Boolean;");
+        if (!"java.lang.Boolean".equals(plain.owner)) throw new AssertionError("非描述符类名应原样保留");
         for (int value : new int[]{-1,0,39})
             if (Policy.materialSdk(value)!=40) throw new AssertionError("低版本 Oplus SDK 应按 40 继续");
         for (int value : new int[]{40,41,100})

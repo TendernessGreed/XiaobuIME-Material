@@ -23,7 +23,8 @@ def run(*args):
 run(gradle,"assembleRelease")
 with tempfile.TemporaryDirectory(dir=build) as work:
     w = Path(work)
-    run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,"src/main/java/com/xiaobuIME/material/Policy.java","test/PolicyTest.java")
+    run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,"src/main/java/com/xiaobuIME/material/Policy.java",
+        "src/main/java/com/xiaobuIME/material/MaterialFinder.java","test/PolicyTest.java")
     run(java,"-cp",w,"com.xiaobuIME.material.PolicyTest")
     sources=root/"src/main/java/com/xiaobuIME/material"
     run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,sources/"LogStore.java",sources/"LspImport.java","test/LogTest.java")

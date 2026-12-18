@@ -50,6 +50,8 @@ with ZipFile(out) as z:
     assert {"material_sdk","material_live","material_theme"} <= set(strings)
     assert {"applyBlurEnable pkg="," blurApp=","com.heytap.quicksearchbox","com.android.settings","com.android.contacts",
             "已加入宿主原生模糊应用名单","宿主原生模糊应用名单："} <= set(strings)
+    assert {"\n原生名单=","宿主未提供名单候选字段","宿主候选字段不是集合，保留准入覆盖",
+            "宿主原生准入为固定判断，无名单集合可修改，保留准入覆盖"} <= set(strings)
     assert not {"一键修复","强制启用通透材质（Beta）","force_material","强制启用",
                 "启用通透材质","当模块正常运行但通透材质无法生效时，可尝试开启此选项。可能存在兼容性问题。",
                 "当前主题不支持通透材质，请在小布输入法中切换至默认主题。",
