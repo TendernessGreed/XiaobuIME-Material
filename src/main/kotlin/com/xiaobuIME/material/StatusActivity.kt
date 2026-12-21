@@ -533,9 +533,15 @@ class StatusActivity : ComponentActivity() {
 
     @Composable private fun ResetButton(target:String,enabled:Boolean=true,onClick:()->Unit) {
         Box(Modifier.keepInputFocus().heightIn(min=48.dp),contentAlignment=Alignment.Center) {
-            Button(modifier=Modifier.semantics { contentDescription="重置$target" },
-                enabled=enabled,onClick=onClick,style=CouiButtonStyle.Secondary) {
-                Text(text="重置",kind=CouiTextKind.Button)
+            Button(
+                modifier=Modifier.widthIn(min=48.dp).heightIn(min=32.dp)
+                    .semantics { contentDescription="重置$target" },
+                enabled=enabled,
+                onClick=onClick,
+                style=CouiButtonStyle.Secondary,
+                contentPadding=PaddingValues(horizontal=10.dp,vertical=2.dp),
+            ) {
+                Text(text="重置",kind=CouiTextKind.ItemSummary)
             }
         }
     }

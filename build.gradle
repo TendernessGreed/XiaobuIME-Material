@@ -32,6 +32,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     packaging.dex.useLegacyPackaging = true
+    // Cargo 已剥离符号，保留交叉编译产物原样。
+    packaging.jniLibs.keepDebugSymbols.add('**/libxiaobu.so')
     sourceSets.main.jniLibs.srcDir('build/generated/rust')
     sourceSets.release.res.srcDir('build/generated/compactRes')
     buildTypes.release {
