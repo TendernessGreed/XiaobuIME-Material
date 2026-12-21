@@ -84,7 +84,7 @@ internal fun Context.diagnosticReport(data:Bundle?,state:Int):String=buildString
     data?.getString("diagError")?.takeIf { it.isNotBlank() }?.let { appendLine("最近异常：$it") }
     appendLine("\n【当前配置】")
     appendLine("启用全局通透材质=${prefs.getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT)}  智能圆角=${prefs.getBoolean(Policy.SMART,true)}")
-    appendLine("自定义=${prefs.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT)}  全局=${prefs.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT)}")
+    appendLine("自定义=${prefs.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT)}  样式范围=全局")
     appendLine("底色=${color(prefs.getInt(Policy.RGB,-1))}")
     for((key,original,unit) in listOf(Triple(Policy.ALPHA,"nativeAlpha","%"),Triple(Policy.BLUR,"nativeBlur","px"))) {
         val before=data?.getInt(original,-1)?.takeIf { it>=0 }?.let { "$it$unit" } ?: "未知"

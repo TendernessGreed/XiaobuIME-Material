@@ -17,4 +17,6 @@ https://android.googlesource.com/platform/frameworks/support/
 Kotlin · JetBrains https://github.com/JetBrains/kotlin
 libxposed API 102.0.0（仅编译期） https://github.com/libxposed/api
 Gradle Wrapper 9.4.1 https://github.com/gradle/gradle
+Rust core 与 alloc（Rust Project Contributors）https://github.com/rust-lang/rust
+jni-sys 0.4.1 及 jni-sys-macros 0.4.1 https://github.com/jni-rs/jni-sys
 以上项目的 Apache License 2.0 见 licenses/Apache-2.0.txt。第三方附加声明仍适用。

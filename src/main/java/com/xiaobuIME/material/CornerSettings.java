@@ -8,7 +8,8 @@ public final class CornerSettings extends BroadcastReceiver {
     static Intent style(Context context,Intent intent,SharedPreferences options) {
         return Diagnostics.attach(context,intent,options)
                 .putExtra(Policy.CUSTOM,options.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT))
-                .putExtra(Policy.GLOBAL,options.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT))
+                // 升级后尚未重启的旧版宿主仍会读取此字段。
+                .putExtra("style_global",true)
                 .putExtra(Policy.RGB,options.getInt(Policy.RGB,-1))
                 .putExtra(Policy.ALPHA,options.getInt(Policy.ALPHA,-1))
                 .putExtra(Policy.BLUR,options.getInt(Policy.BLUR,-1));

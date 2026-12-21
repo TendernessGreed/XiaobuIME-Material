@@ -1,6 +1,6 @@
 """使用 Gradle 编译 Compose 界面，并用本地专用密钥签名。"""
 from pathlib import Path
-import hashlib, os, shutil, subprocess, zipfile, tempfile
+import sys, hashlib, os, shutil, subprocess, zipfile, tempfile
 
 root = Path(__file__).resolve().parent
 os.chdir(root)
@@ -16,16 +16,18 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--sign",action="store_true",help="使用本机私钥签名")
 options = parser.parse_args()
 gradle = root/("gradlew.bat" if ext else "gradlew")
-out = build / "XiaobuIME-Material-v1.8-arm64-v8a.apk"
+out = build / "XiaobuIME-Material-v2.0-arm64-v8a.apk"
 def run(*args):
     subprocess.run(list(map(str,args)),check=True)
 
+os.environ["PYTHON"] = sys.executable
 run(gradle,"assembleRelease")
+run(sys.executable, "native/build.py", "host")
 with tempfile.TemporaryDirectory(dir=build) as work:
     w = Path(work)
     run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,"src/main/java/com/xiaobuIME/material/Policy.java",
-        "src/main/java/com/xiaobuIME/material/MaterialFinder.java","test/PolicyTest.java")
-    run(java,"-cp",w,"com.xiaobuIME.material.PolicyTest")
+        "src/main/java/com/xiaobuIME/material/MaterialFinder.java","src/main/java/com/xiaobuIME/material/NativeCore.java","test/PolicyTest.java")
+    run(java,"-Xcheck:jni","-Djava.library.path="+str(root/"native/target/release"),"-cp",w,"com.xiaobuIME.material.PolicyTest")
     sources=root/"src/main/java/com/xiaobuIME/material"
     run(jdk/("javac"+ext),"-encoding","UTF-8","-d",w,sources/"LogStore.java",sources/"LspImport.java","test/LogTest.java")
     run(java,"-cp",w,"com.xiaobuIME.material.LogTest")
@@ -42,13 +44,14 @@ with tempfile.TemporaryDirectory(dir=build) as work:
     run(*signer,"sign","--ks",key,"--ks-pass","file:"+str(password),"--v4-signing-enabled","false",
         "--out",signed,unsigned)
     run(*signer,"verify","--verbose","--print-certs",signed)
-    run(bt/("zipalign"+ext),"-c","4",signed)
+    run(bt/("zipalign"+ext),"-c","-P","16","4",signed)
     with zipfile.ZipFile(signed) as z:
         assert z.testzip() is None
         assert {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")} == {"arm64-v8a"}
         assert z.read("META-INF/xposed/scope.list").strip() == b"com.oplus.keyboard"
-        assert any(z.read(n)==Path("src/main/res/mipmap-nodpi/shortcut.png").read_bytes()
+        assert any(z.read(n)==Path("build/generated/compactRes/mipmap-nodpi/shortcut.png").read_bytes()
                    for n in z.namelist() if n.endswith(".png"))
+        assert z.read("lib/arm64-v8a/libxiaobu.so")==Path("build/generated/rust/arm64-v8a/libxiaobu.so").read_bytes()
         dex = b"".join(z.read(n) for n in z.namelist() if n.endswith(".dex"))
         for name in ("com/xiaobuIME/material/GlassModule","com/xiaobuIME/material/StatusActivity",
                      "com/itos/coui/switch/SwitchKt","com/itos/coui/button/ButtonKt"):

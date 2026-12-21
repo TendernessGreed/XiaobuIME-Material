@@ -57,6 +57,10 @@ import androidx.compose.ui.window.Dialog
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.switch.Switch
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.itos.coui.theme.CouiTheme
 
 private const val SMART_NOTE = "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。"
@@ -73,7 +77,6 @@ class StatusActivity : ComponentActivity() {
     private val icon by lazy { ComponentName(this, "$packageName.Launcher") }
     private var enabled by mutableStateOf(true)
     private var smart by mutableStateOf(Policy.SMART_DEFAULT)
-    private var globalStyle by mutableStateOf(Policy.GLOBAL_DEFAULT)
     private var custom by mutableStateOf(Policy.CUSTOM_DEFAULT)
     private var rgb by mutableIntStateOf(-1)
     private var opacity by mutableIntStateOf(-1)
@@ -151,7 +154,6 @@ class StatusActivity : ComponentActivity() {
         logEnd=SystemClock.elapsedRealtime()+Diagnostics.remaining(this,prefs)
         enabled=prefs.getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT)
         smart=prefs.getBoolean(Policy.SMART,Policy.SMART_DEFAULT)
-        globalStyle=prefs.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT)
         custom=prefs.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT)
         rgb=prefs.getInt(Policy.RGB,-1)
         opacity=prefs.getInt(Policy.ALPHA,-1)
@@ -514,7 +516,7 @@ class StatusActivity : ComponentActivity() {
     private val pendingStyle=Runnable { saveStyle() }
     private fun saveStyle() {
         main.removeCallbacks(pendingStyle)
-        prefs.edit().putBoolean(Policy.GLOBAL,globalStyle).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
+        prefs.edit().putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
             .putInt(Policy.ALPHA,opacity).putInt(Policy.BLUR,blurRadius).apply()
         refresh()
     }
@@ -529,6 +531,15 @@ class StatusActivity : ComponentActivity() {
         },valueRange=0f..max.toFloat(),onValueChangeFinished=finished)
     }
 
+    @Composable private fun ResetButton(target:String,enabled:Boolean=true,onClick:()->Unit) {
+        Box(Modifier.keepInputFocus().heightIn(min=48.dp),contentAlignment=Alignment.Center) {
+            Button(modifier=Modifier.semantics { contentDescription="重置$target" },
+                enabled=enabled,onClick=onClick,style=CouiButtonStyle.Secondary) {
+                Text(text="重置",kind=CouiTextKind.Button)
+            }
+        }
+    }
+
     @Composable private fun StyleSlider(name:String,current:Int,original:Int,max:Int,unit:String,change:(Int)->Unit) {
         val value=if(current>=0) current else original
         DividerLine()
@@ -536,8 +547,9 @@ class StatusActivity : ComponentActivity() {
             Label(name,mod=Modifier.weight(1f))
             Label("$value$unit",14,Blue)
             Spacer(Modifier.width(10.dp))
-            Box(Modifier.keepInputFocus().clickable { change(-1); saveStyle() }.height(44.dp),contentAlignment=Alignment.Center) {
-                Label("重置",13,Blue,mod=Modifier.background(Blue.copy(alpha=.1f),CircleShape).padding(horizontal=13.dp,vertical=5.dp))
+            ResetButton(name) {
+                change(-1)
+                saveStyle()
             }
         }
         NumericSlider(value.coerceIn(0,max),max,finished={saveStyle()}) {
@@ -560,10 +572,6 @@ class StatusActivity : ComponentActivity() {
         Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
             Setting("自定义样式",custom,enabled) {custom=it;saveStyle()}
             if(active) {
-                DividerLine()
-                Setting("全局生效",globalStyle) {globalStyle=it;saveStyle()}
-                Label(if(globalStyle) "自定义样式在全部应用中生效。" else "自定义样式仅在第三方应用中生效。",
-                    13,muted,mod=Modifier.padding(bottom=14.dp))
                 DividerLine()
                 Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically) {
                     Label("材质底色",mod=Modifier.weight(1f))
@@ -598,10 +606,7 @@ class StatusActivity : ComponentActivity() {
         InputTest(1)
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
             Label("背景测试，点击可更换图片",13,muted,mod=Modifier.weight(1f))
-            Box(Modifier.keepInputFocus().height(44.dp).clickable(enabled=!loadingImage) { updateImage(reset=true) },
-                contentAlignment=Alignment.Center) {
-                Label("重置",13,Blue,mod=Modifier.background(Blue.copy(alpha=.1f),CircleShape).padding(horizontal=13.dp,vertical=5.dp))
-            }
+            ResetButton("测试背景",enabled=!loadingImage) { updateImage(reset=true) }
         }
         // 固定画布，选择不同宽高比的图片时不改变背景测试区域。
         val frame=Modifier.fillMaxWidth().height(testHeight).clip(Card)
