@@ -4,14 +4,14 @@
 
 为全部应用启用小布输入法的原生通透材质。你可以让键盘顶部随输入场景改变圆角，也可以调整底色、不透明度和模糊半径，直接在设置页呼出键盘查看效果。
 
-> 当前开发版本为 V2.0（versionCode 2612210），包含 Rust 核心和 APK 瘦身改动。可下载的正式版为 V1.8。
+> V2.0（2612210）使用 Rust 重写材质核心。开启自定义样式后，系统应用和第三方应用统一使用所选样式。
 
 > [!IMPORTANT]
 > **启用模块后，必须强行停止一次小布输入法才能生效。** 请先保存未提交的文字，再到系统「应用信息」中强行停止小布输入法，随后重新调出键盘。
 >
 > **打开「启用全局通透材质」后无需修改夜间模式或主题。** 固定亮色、固定暗色和跟随系统均可使用，非默认主题或皮肤也不再作为拦住材质的条件。模块不会改写你的夜间模式或主题偏好。
 
-[下载 V1.8 签名 APK](https://github.com/TendernessGreed/XiaobuIME-Material/releases/download/v1.8/XiaobuIME-Material-v1.8-arm64-v8a.apk) · [所有版本与校验文件](https://github.com/TendernessGreed/XiaobuIME-Material/releases) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/TendernessGreed/XiaobuIME-Material/issues)
+[下载 V2.0 签名 APK](https://github.com/TendernessGreed/XiaobuIME-Material/releases/download/v2.0/XiaobuIME-Material-v2.0-arm64-v8a.apk) · [所有版本与校验文件](https://github.com/TendernessGreed/XiaobuIME-Material/releases) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/TendernessGreed/XiaobuIME-Material/issues)
 
 这是非官方 LSPosed 模块，与 OPPO、一加及小布输入法官方无隶属关系。
 
@@ -21,7 +21,7 @@
 - 设备、ColorOS 系统和键盘主题须支持原生通透材质。建议先在系统应用中查看效果。已核对小布输入法 `1.9.25.17-mkt` 的接口，其他版本能否使用取决于接口匹配情况。
 - 模块包名为 `com.xiaobuIME.material`。模块本身无需单独授予 ROOT 权限。
 
-1. 将小布输入法设为默认输入法，安装签名 APK。从 V1.4、V1.5 或 V1.6 正式版升级可直接覆盖安装。
+1. 将小布输入法设为默认输入法，安装签名 APK。已安装 V1.8 正式版的用户可直接覆盖安装 V2.0。
 2. 在 LSPosed 中启用模块，**作用域仅勾选小布输入法**（`com.oplus.keyboard`）。自定义样式覆盖系统应用和第三方应用，无需额外勾选。
 3. 保存未提交的文字。**启用模块后，必须在系统应用管理中强行停止一次小布输入法。** 更新后也需要重启输入法，已连接时可用首页的「重启小布输入法」。
 4. 打开模块，点击「点此呼出输入法」。确认首页显示「模块运行中」且「启用全局通透材质」已打开。
@@ -156,6 +156,6 @@ python test/compat.py
 
 项目自有源码采用 [GPL-3.0-only](LICENSE)。应用图标及各第三方组件的许可说明见 [NOTICE](NOTICE)。
 
-特别感谢 [@3tarl1ght](https://github.com/3tarl1ght) 对项目的支持。
+特别感谢 [@3tarl1ght](https://github.com/3tarl1ght) 在 [PR #1](https://github.com/TendernessGreed/XiaobuIME-Material/pull/1) 中完成 Rust 核心重构、安装包瘦身、横屏适配及相关测试。
 
 感谢 [LSPosed](https://github.com/LSPosed)、[libxposed](https://github.com/libxposed/api) 和 [COUI-Kit](https://github.com/ItosEO/COUI-Kit) 的开发者与贡献者。
