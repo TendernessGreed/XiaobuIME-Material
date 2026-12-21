@@ -20,8 +20,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdk 34
         targetSdk 35
-        versionCode 2612180
-        versionName '1.8'
+        versionCode 2612210
+        versionName '2.0'
     }
     buildFeatures {
         compose true
@@ -31,8 +31,15 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    packaging.dex.useLegacyPackaging = true
+    // Cargo 已剥离符号，保留交叉编译产物原样。
+    packaging.jniLibs.keepDebugSymbols.add('**/libxiaobu.so')
+    sourceSets.main.jniLibs.srcDir('build/generated/rust')
+    sourceSets.release.res.srcDir('build/generated/compactRes')
     buildTypes.release {
-        minifyEnabled false
+        minifyEnabled true
+        shrinkResources true
+        proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         crunchPngs false
     }
 }
@@ -41,3 +48,31 @@ dependencies {
     implementation 'androidx.activity:activity-compose:1.13.0'
     implementation 'io.github.itoseo:coui:17.0.1'
 }
+
+def rustCore = tasks.register('buildRustCore', Exec) {
+    inputs.files(fileTree('native/src'), 'native/Cargo.toml', 'native/Cargo.lock', 'native/build.py')
+    inputs.property('ndk', providers.environmentVariable('ANDROID_NDK_HOME').orElse('28.2.13676358'))
+    outputs.file(layout.buildDirectory.file('generated/rust/arm64-v8a/libxiaobu.so'))
+    commandLine System.getenv('PYTHON') ?: 'python', 'native/build.py'
+}
+// 仅生成发行包用启动图标，保留仓库中的原始资源。
+def icon = tasks.register('compactLauncherIcon') {
+    def original = file('src/main/res/mipmap-nodpi/shortcut.png')
+    def compact = file('build/generated/compactRes/mipmap-nodpi/shortcut.png')
+    inputs.file(original)
+    outputs.file(compact)
+    doLast {
+        def image = javax.imageio.ImageIO.read(original)
+        int side = 256
+        def result = new java.awt.image.BufferedImage(side, side, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        def g = result.createGraphics()
+        try {
+            g.drawImage(image.getScaledInstance(side, side, java.awt.Image.SCALE_AREA_AVERAGING), 0, 0, null)
+        } finally {
+            g.dispose()
+        }
+        compact.parentFile.mkdirs()
+        javax.imageio.ImageIO.write(result, 'png', compact)
+    }
+}
+tasks.named('preBuild').configure { dependsOn rustCore, icon }

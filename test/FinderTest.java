@@ -2,7 +2,22 @@ package com.xiaobuIME.material;
 
 public final class FinderTest {
     public static void main(String[] args) throws Exception {
-        MaterialFinder.Match hit = MaterialFinder.find(args[0]);
+        if (args.length==2 && args[1].equals("invalid")) {
+            try { MaterialFinder.find(args[0]); }
+            catch (java.io.IOException expected) { return; }
+            throw new AssertionError("应拒绝损坏的 DEX");
+        }
+        StringBuilder report=new StringBuilder();
+        MaterialFinder.Match hit = MaterialFinder.findWithReport(report,args[0]);
+        if (args.length==4 && args[3].equals("full")) {
+            if (hit==null || hit.allowlists.stream().noneMatch(f -> f.name.equals("list"))
+                    || hit.style==null || !"style".equals(hit.style.name)
+                    || hit.corners==null || !"corners".equals(hit.corners.name)
+                    || hit.edge==null || !"demo.skins.Edge".equals(hit.edge.owner)
+                    || hit.check==null || !"read".equals(hit.check.name))
+                throw new AssertionError(report.toString());
+            System.out.println(report);
+        }
         if (args.length==1) {
             if (hit!=null) throw new AssertionError("误识别");
             System.out.println("NO MATCH");

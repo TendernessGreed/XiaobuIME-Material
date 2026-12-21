@@ -1,5 +1,6 @@
 """只读交叉核验本地宿主和成品，不需要安卓设备。"""
 from pathlib import Path
+import os, subprocess, struct
 from zipfile import ZipFile
 from hashlib import sha256
 from loguru import logger
@@ -19,11 +20,13 @@ ns = "{http://schemas.android.com/apk/res/android}"
 assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
 assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
 assert manifest.find("application").get(ns+"description")
-assert apk.get_androidversion_name()=="1.8" and int(apk.get_androidversion_code())==2612180
+assert apk.get_androidversion_name()=="2.0" and int(apk.get_androidversion_code())==2612210
 assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
 assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
+aligner=Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0"/("zipalign.exe" if os.name=="nt" else "zipalign")
+subprocess.run([aligner,"-c","-P","16","4",out],check=True)
 with ZipFile(out) as z:
-    assert z.read(apk.get_app_icon()) == (root/"src/main/res/mipmap-nodpi/shortcut.png").read_bytes()
+    assert z.read(apk.get_app_icon()) == (root/"build/generated/compactRes/mipmap-nodpi/shortcut.png").read_bytes()
     assert z.read("META-INF/xposed/scope.list").decode().split() == ["com.oplus.keyboard"]
     main = z.read("META-INF/xposed/java_init.list").decode().strip()
     dexes=[z.read(n) for n in z.namelist() if n.endswith(".dex")]
@@ -32,6 +35,8 @@ with ZipFile(out) as z:
     assert {"小布输入法将使用默认材质。","小布输入法将使用通透材质。","模块运行中"} <= set(strings)
     assert not {"通透材质已开启","通透材质已关闭"}.intersection(strings)
     assert {"setMaterialParams","setBlurRadius","自定义样式","不透明度","模糊半径"} <= set(strings)
+    assert "重置" in strings
+    assert not {"全局生效","自定义样式在全部应用中生效。","自定义样式仅在第三方应用中生效。"}.intersection(strings)
     assert {"调试","记录日志","导出日志","清空日志","打开小布输入法应用信息","android.settings.APPLICATION_DETAILS_SETTINGS"} <= set(strings)
     assert any(".log" in t for t in strings)
     assert "最近放行" not in strings
@@ -48,7 +53,24 @@ with ZipFile(out) as z:
     assert {"killProcess", "myPid", "material_enabled", "启用全局通透材质","开启全局通透材质后可用。"} <= set(strings)
     assert {"智能圆角适配","为全部应用启用原生通透材质。\n移除输入法夜间模式限制及皮肤限制。"} <= set(strings)
     assert {"material_sdk","material_live","material_theme"} <= set(strings)
-    assert {"applyBlurEnable pkg="," blurApp=","com.heytap.quicksearchbox","com.android.settings","com.android.contacts",
+    native = z.read("lib/arm64-v8a/libxiaobu.so")
+    assert native == (root/"build/generated/rust/arm64-v8a/libxiaobu.so").read_bytes()
+    assert native[:5] == b"\x7fELF\x02" and int.from_bytes(native[18:20],"little")==183
+    assert z.getinfo("lib/arm64-v8a/libxiaobu.so").compress_type == 0
+    start=struct.unpack_from("<Q",native,32)[0]
+    stride,count=struct.unpack_from("<HH",native,54)
+    loads=[p for p in range(start,start+count*stride,stride) if struct.unpack_from("<I",native,p)[0]==1]
+    assert loads and all(struct.unpack_from("<Q",native,p+48)[0]>=16384 for p in loads)
+    assert z.getinfo("classes.dex").compress_type == 8
+    core = module.get_class("Lcom/xiaobuIME/material/NativeCore;")
+    methods = {m.get_name() for m in core.get_methods() if "native" in m.get_access_flags_string()}
+    assert methods == {"admission","corners","tint","scan"}
+    for name in methods:
+        assert ("Java_com_xiaobuIME_material_NativeCore_"+name).encode() in native
+    assert any(m.get_name()=="nextDex" and m.get_descriptor()=="()[B"
+               for m in module.get_class("Lcom/xiaobuIME/material/MaterialFinder;").get_methods())
+    assert all(s in native for s in (b"com.heytap.quicksearchbox",b"com.android.settings",b"com.android.contacts"))
+    assert {"com.heytap.quicksearchbox","com.android.contacts",
             "已加入宿主原生模糊应用名单","宿主原生模糊应用名单："} <= set(strings)
     assert {"\n原生名单=","宿主未提供名单候选字段","宿主候选字段不是集合，保留准入覆盖",
             "宿主原生准入为固定判断，无名单集合可修改，保留准入覆盖"} <= set(strings)
@@ -67,7 +89,12 @@ with ZipFile(out) as z:
     assert not any(t in i for t in ["getLongVersionCode","getTextBeforeCursor","commitText","ClipboardManager","Lcom/oplus/view/ViewRootManager;->setBlurRadius("] for i in calls)
     for target in ("Lcom/itos/coui/switch/SwitchKt;->Switch","Lcom/itos/coui/button/ButtonKt;->Button"):
         assert any(target in i for i in calls),target
-    print("设置页已直接调用 COUI-Kit 开关和按钮")
+    assert any("Lcom/itos/coui/button/ButtonKt;->Button" in i.get_output()
+               for m in module.get_encoded_methods()
+               if m.get_class_name()=="Lcom/xiaobuIME/material/StatusActivity;" and m.get_name()=="ResetButton" and m.get_code()
+               for i in m.get_instructions() if i.get_name().startswith("invoke")), "重置按钮应使用 COUI"
+    print(f"Rust ARM64 核心 {len(native):,} 字节，JNI 入口与 16 KB 对齐检查通过")
+    print("设置页已直接调用 COUI-Kit 开关和按钮，重置按钮检查通过")
     print("名称、作用域、入口和权限检查通过")
 
 print("APK SHA-256",sha256(out.read_bytes()).hexdigest())

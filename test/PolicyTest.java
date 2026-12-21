@@ -49,17 +49,12 @@ public final class PolicyTest {
             if (Policy.materialSdk(value)!=40) throw new AssertionError("低版本 Oplus SDK 应按 40 继续");
         for (int value : new int[]{40,41,100})
             if (Policy.materialSdk(value)!=value) throw new AssertionError("不低于 40 的 Oplus SDK 应保持原值");
-        if (!Policy.CUSTOM_DEFAULT || !Policy.GLOBAL_DEFAULT) throw new AssertionError("自定义样式和全局生效应默认开启");
+        if (!Policy.CUSTOM_DEFAULT) throw new AssertionError("自定义样式应默认开启");
         if (!Policy.SMART_DEFAULT) throw new AssertionError("智能圆角应默认开启");
-        for (boolean global : new boolean[]{false,true}) {
-            if (!Policy.styleTarget("com.example.chat",global,true)
-                    || Policy.styleTarget("com.oplus.notes",global,false)!=global
-                    || Policy.styleTarget("com.android.mms",global,false)!=global
-                    || Policy.styleTarget(Policy.HOST,global,false)
-                    || Policy.styleTarget(null,global,false)
-                    || Policy.styleTarget(" ",global,true))
-                throw new AssertionError("样式作用范围错误");
-        }
+        for (String name : new String[]{"com.example.chat","com.oplus.notes","com.android.mms","android",Policy.MODULE})
+            if (!Policy.styleTarget(name)) throw new AssertionError("样式未覆盖 "+name);
+        for (String name : new String[]{Policy.HOST,null,""," "})
+            if (Policy.styleTarget(name)) throw new AssertionError("样式错误覆盖 "+name);
         if (!Policy.fresh(100,2599) || Policy.fresh(100,2600) || Policy.fresh(0,10)
                 || Policy.fresh(200,100)) throw new AssertionError("请求有效期");
         if (!Policy.replaced(50,100,120) || Policy.replaced(50,100,50)

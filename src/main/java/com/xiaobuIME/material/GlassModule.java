@@ -44,7 +44,7 @@ public final class GlassModule extends XposedModule {
     private boolean started;
     private volatile Method styleWriter;
     private final ThreadLocal<Boolean> styling=new ThreadLocal<>();
-    private boolean custom, globalStyle, styleTarget, applied;
+    private boolean custom, styleTarget, applied;
     private int rgb=-1, alpha=-1, blur=-1, nativeAlpha=-1, nativeBlur=-1;
     private WeakReference<Object> styleOwner=new WeakReference<>(null);
 
@@ -74,7 +74,6 @@ public final class GlassModule extends XposedModule {
         try { diag.framework=getFrameworkName()+" "+getFrameworkVersion()+" ("+getFrameworkVersionCode()+") API "+getApiVersion(); }
         catch (RuntimeException | LinkageError e) { diag.failure("框架信息",e); }
         SharedPreferences saved=app.getSharedPreferences(Policy.MODULE,0);
-        globalStyle=saved.getBoolean(Policy.GLOBAL,Policy.GLOBAL_DEFAULT);
         custom=saved.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT);
         rgb=saved.getInt(Policy.RGB,-1);
         alpha=saved.getInt(Policy.ALPHA,-1);
@@ -178,14 +177,13 @@ public final class GlassModule extends XposedModule {
     }
 
     private void scene(Context app, EditorInfo editor) {
-        styleTarget=enabled && editor!=null && Policy.styleTarget(editor.packageName,globalStyle,false);
+        styleTarget=enabled && editor!=null && Policy.styleTarget(editor.packageName);
         radius=-1;
         if (!enabled || editor==null || !Policy.adaptiveScope(editor.packageName)) return;
         try {
             ApplicationInfo info=app.getPackageManager().getApplicationInfo(editor.packageName,
                     PackageManager.ApplicationInfoFlags.of(0));
             boolean third=(info.flags & (ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))==0;
-            styleTarget=Policy.styleTarget(editor.packageName,globalStyle,third);
             boolean multi=(editor.inputType & InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT
                     && (editor.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE)!=0;
             // 仅读取编辑器公开的提示，不访问已输入的文字。评论框经常也带多行标志。
@@ -581,14 +579,12 @@ public final class GlassModule extends XposedModule {
                 data.putBoolean("diagConfigured",true);
                 boolean next=intent.getBooleanExtra(Policy.SMART,smart);
                 boolean active=intent.getBooleanExtra(Policy.ENABLED,enabled);
-                boolean global=intent.getBooleanExtra(Policy.GLOBAL,globalStyle);
                 boolean use=intent.getBooleanExtra(Policy.CUSTOM,custom);
                 int color=Policy.range(intent.getIntExtra(Policy.RGB,rgb),0xffffff);
                 int opacity=Policy.range(intent.getIntExtra(Policy.ALPHA,alpha),100);
                 int amount=Policy.range(intent.getIntExtra(Policy.BLUR,blur),300);
-                if (next!=smart || active!=enabled || use!=custom || global!=globalStyle || color!=rgb || opacity!=alpha || amount!=blur) {
+                if (next!=smart || active!=enabled || use!=custom || color!=rgb || opacity!=alpha || amount!=blur) {
                     custom=use;
-                    globalStyle=global;
                     rgb=color;
                     alpha=opacity;
                     blur=amount;
@@ -602,11 +598,11 @@ public final class GlassModule extends XposedModule {
                     if(!enabled) removeAddedAllowlist();
                     smart=next;
                     context.getSharedPreferences("com.xiaobuIME.material",0).edit()
-                            .putBoolean(Policy.GLOBAL,globalStyle).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
+                            .putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
                             .putInt(Policy.ALPHA,alpha).putInt(Policy.BLUR,blur)
                             .putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
                     if(diag.active()) diag.event("INFO","同步设置 总开关="+enabled+" 智能圆角="+smart+" 自定义="+custom
-                            +" 全局="+globalStyle+" RGB="+rgb+" 不透明度="+alpha+" 半径="+blur+"（-1 为原生）");
+                            +" 样式范围=全局 RGB="+rgb+" 不透明度="+alpha+" 半径="+blur+"（-1 为原生）");
                     refresh(context);
                 }
                 data.putBoolean(Policy.ENABLED,enabled);

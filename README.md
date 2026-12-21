@@ -4,14 +4,14 @@
 
 为全部应用启用小布输入法的原生通透材质。你可以让键盘顶部随输入场景改变圆角，也可以调整底色、不透明度和模糊半径，直接在设置页呼出键盘查看效果。
 
-> 当前开发版本为 V1.8（versionCode 2612180），已合并为单一「启用全局通透材质」开关。顶部 V1.7 下载链接仍是上一版正式成品，不包含这组改动。
+> 当前开发版本为 V2.0（versionCode 2612210），包含 Rust 核心和 APK 瘦身改动。可下载的正式版为 V1.8。
 
 > [!IMPORTANT]
 > **启用模块后，必须强行停止一次小布输入法才能生效。** 请先保存未提交的文字，再到系统「应用信息」中强行停止小布输入法，随后重新调出键盘。
 >
 > **打开「启用全局通透材质」后无需修改夜间模式或主题。** 固定亮色、固定暗色和跟随系统均可使用，非默认主题或皮肤也不再作为拦住材质的条件。模块不会改写你的夜间模式或主题偏好。
 
-[下载 V1.7 签名 APK](https://github.com/TendernessGreed/XiaobuIME-Material/releases/download/v1.7/XiaobuIME-Material-v1.7-arm64-v8a.apk) · [所有版本与校验文件](https://github.com/TendernessGreed/XiaobuIME-Material/releases) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/TendernessGreed/XiaobuIME-Material/issues)
+[下载 V1.8 签名 APK](https://github.com/TendernessGreed/XiaobuIME-Material/releases/download/v1.8/XiaobuIME-Material-v1.8-arm64-v8a.apk) · [所有版本与校验文件](https://github.com/TendernessGreed/XiaobuIME-Material/releases) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/TendernessGreed/XiaobuIME-Material/issues)
 
 这是非官方 LSPosed 模块，与 OPPO、一加及小布输入法官方无隶属关系。
 
@@ -22,7 +22,7 @@
 - 模块包名为 `com.xiaobuIME.material`。模块本身无需单独授予 ROOT 权限。
 
 1. 将小布输入法设为默认输入法，安装签名 APK。从 V1.4、V1.5 或 V1.6 正式版升级可直接覆盖安装。
-2. 在 LSPosed 中启用模块，**作用域仅勾选小布输入法**（`com.oplus.keyboard`）。即使开启「全局生效」，也不用勾选其他应用。
+2. 在 LSPosed 中启用模块，**作用域仅勾选小布输入法**（`com.oplus.keyboard`）。自定义样式覆盖系统应用和第三方应用，无需额外勾选。
 3. 保存未提交的文字。**启用模块后，必须在系统应用管理中强行停止一次小布输入法。** 更新后也需要重启输入法，已连接时可用首页的「重启小布输入法」。
 4. 打开模块，点击「点此呼出输入法」。确认首页显示「模块运行中」且「启用全局通透材质」已打开。
 
@@ -48,16 +48,17 @@
 ## 样式
 
 <p align="center">
-  <img src="docs/images/style.png" width="32%" alt="自定义样式、全局生效、底色和两条滑杆">
+  <img src="docs/images/style.png" width="32%" alt="旧版样式页的底色和两条滑杆">
   <img src="docs/images/color.png" width="32%" alt="在键盘上方调整红绿蓝通道">
   <img src="docs/images/background.png" width="32%" alt="背景测试区域及更换图片和重置入口">
 </p>
 
-打开「自定义样式」后即可调整参数。关闭时使用原生样式，已选参数保留。新安装时**自定义样式和全局生效默认均开启**，升级时保留已有设置。
+「自定义样式」默认开启。启用后，系统应用和第三方应用的通透材质都使用这套参数。关闭后恢复原生样式，已选参数保留。材质总开关和智能圆角规则不变。
+
+上图为旧版界面。新版移除了「全局生效」开关，升级后即使原来关闭了该项，样式范围也固定为全局。原有的「自定义样式」开关状态、底色和滑杆数值均保留。
 
 | 设置 | 调节效果 |
 | --- | --- |
-| 全局生效 | 只决定自定义样式的覆盖范围。关闭时只修改第三方应用内的样式；开启后，系统应用中已启用的通透材质也使用这套样式。它不改变材质能否启用，也不改变圆角规则。 |
 | 材质底色 | 左侧双色圆点恢复跟随主题。可选六种预设色，也可点彩色「＋」调节 RGB，确认后应用。 |
 | 不透明度 | 0%～100%。数值越低，背景越透。 |
 | 模糊半径 | 0～300 px。数值越高，背景越模糊。若看不出区别，先降低不透明度。 |
@@ -127,11 +128,20 @@
 
 模块在小布输入法进程内运行。场景判断使用应用包名、编辑器类型、动作和提示文字。设置页通过签名权限保护的定向广播查询状态、同步配置及请求重启。模块自身未申请联网权限，不采集输入内容、剪贴板或聊天记录。设置偏好保存在设备本地。选择测试图片时只读取所选文件，将缩放后的副本保存在应用私有目录。重置时删除副本，相册原图不受影响。
 
+## Rust 核心
+
+（1）`native/src/dex.rs` 解析宿主 DEX，跨文件匹配材质、圆角、主题和名单字段。只接受唯一准入结果。遇到损坏文件、匹配失败或本地库加载失败，终止本次扫描并保留输入法原有行为。
+
+（2）`native/src/policy.rs` 负责材质准入、圆角和 RGBA 参数计算。Java 负责 LSPosed 入口、Android 对象、配置和日志。设置页继续使用 Kotlin、Compose 和 COUI。此次迁移后的宿主兼容性以实机回归为准。
+
+（3）发行构建使用 R8 裁剪代码与资源，压缩 DEX。启动图标由原始 PNG 在构建时缩至 256 × 256。ARM64 库使用 Rust 的 core、alloc 和 Android 系统分配器，保留未压缩的 16 KB 对齐布局以支持从 APK 加载。
+
 ## 构建
 
-使用 JDK 21、Python 3.11、Android SDK Platform 37.1 和 Build Tools 36.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME`，在工程根目录运行以下命令。首次构建需要联网下载 Gradle 及依赖。
+使用 JDK 21、Python 3.11、Android SDK Platform 37.1 和 Build Tools 36.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME`，在工程根目录运行以下命令。另需 Rust stable、Cargo、Android NDK r28c 和桌面 C 链接器。Windows 可使用 MSVC Build Tools。NDK 默认路径为 `ANDROID_HOME/ndk/28.2.13676358`，独立安装时设置 `ANDROID_NDK_HOME` 指向 NDK 根目录。首次构建需要联网下载 Gradle 及依赖。
 
 ```sh
+rustup target add aarch64-linux-android
 python build.py
 python -m pip install -r test/requirements.txt
 python test/verify.py
@@ -140,7 +150,7 @@ python test/compat.py
 
 默认构建仅输出 COUI 版 arm64-v8a 未签名包，位于 `build/outputs/apk/release/`。可用 Android Studio 签名。也可将自己的 `material.p12` 与 `store.pass` 放在仓库外的同一目录，设置 `XIAOBU_KEY_DIR` 指向该目录后执行 `python build.py --sign`。正式签名包输出到 `build/`。不同签名的安装包无法直接覆盖。
 
-常规测试不需要原版输入法 APK。可选的本地样本检查可在两个测试脚本命令末尾追加 1.9.25.17-mkt 样本路径，勿提交样本。
+`python build.py` 还会编译本机 JNI 测试库并运行 Rust、JVM 测试。仅运行 Gradle 时，先执行 `python native/build.py host` 再运行 `python test/compat.py`。常规测试不需要原版输入法 APK。可选的本地样本检查可在两个测试脚本命令末尾追加 1.9.25.17-mkt 样本路径，勿提交样本。
 
 ## 许可与致谢
 

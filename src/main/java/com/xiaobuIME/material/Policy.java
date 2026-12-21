@@ -1,12 +1,10 @@
 package com.xiaobuIME.material;
 
 final class Policy {
-    static final boolean CUSTOM_DEFAULT=true, GLOBAL_DEFAULT=true;
-    static final String GLOBAL="style_global";
-    // 只控制已启用的材质参数，不改变系统应用的原生材质准入和圆角。
-    static boolean styleTarget(String name, boolean global, boolean thirdParty) {
-        return name!=null && !name.trim().isEmpty() && !HOST.equals(name)
-                && (global || (thirdParty && adaptiveScope(name)));
+    static final boolean CUSTOM_DEFAULT=true;
+    // 样式固定全局生效，仍排除输入法自身和无效包名。材质准入和圆角单独判断。
+    static boolean styleTarget(String name) {
+        return packageName(name) && !HOST.equals(name);
     }
     static final String CUSTOM="custom_style", RGB="style_rgb", ALPHA="style_alpha", BLUR="style_radius";
     static int range(int value,int max) {
@@ -15,12 +13,7 @@ final class Policy {
     // 复制后仅覆写选中的分量，负值表示跟随原生主题。
     static float[] tint(float[] rgba,int rgb,int alpha) {
         float[] out=rgba.clone();
-        if (rgb>=0) {
-            out[0]=((rgb>>16)&255)/255f;
-            out[1]=((rgb>>8)&255)/255f;
-            out[2]=(rgb&255)/255f;
-        }
-        if (alpha>=0) out[3]=alpha/100f;
+        NativeCore.tint(out,rgb,alpha);
         return out;
     }
     static final String ENABLED="material_enabled";
@@ -31,8 +24,7 @@ final class Policy {
     static final boolean SMART_DEFAULT=true;
     // 单一开关合并原强制范围的准入策略，不再按应用来源或包名白名单筛选。
     static int admission(boolean enabled, Boolean original, String name) {
-        if(enabled && Boolean.FALSE.equals(original) && packageName(name)) return EXTENDED;
-        return ORIGINAL;
+        return NativeCore.admission(enabled, Boolean.FALSE.equals(original), packageName(name));
     }
     static boolean packageName(String name) { return name!=null && !name.trim().isEmpty(); }
     static boolean isNativeAllowlist(java.util.Collection<?> list) {
@@ -47,16 +39,10 @@ final class Policy {
     static final String MODULE = "com.xiaobuIME.material";
     // 设置页只有测试框，使用独立的圆角对照策略。
     static int editorCorners(String pkg, boolean enabled, boolean smart, boolean thirdParty, int action, boolean multiline) {
-        if (enabled && thirdParty && MODULE.equals(pkg)) return smart ? -1 : 0;
-        return corners(enabled,smart,thirdParty,action,multiline);
+        return NativeCore.corners(enabled,smart,thirdParty,MODULE.equals(pkg),action,multiline);
     }
-    // 返回 dp。负数保留原生值，零代表直角。先判断动作，再判断多行标记。
     static int corners(boolean enabled, boolean smart, boolean thirdParty, int action, boolean multiline) {
-        if (!enabled || !thirdParty) return -1;
-        if (!smart) return 0;
-        if (action==3) return -1;
-        if (action==4) return 0;
-        return multiline ? 12 : 0;
+        return editorCorners(null,enabled,smart,thirdParty,action,multiline);
     }
     static final String HOST = "com.oplus.keyboard";
     static final String ACTION = "com.xiaobuIME.material.QUERY";
@@ -73,7 +59,7 @@ final class Policy {
         return requested > 0 && newStart > oldStart && newStart >= requested;
     }
 
-    // 仅用于智能圆角与非全局自定义样式的适用范围，不再限制材质应用准入。
+    // 此范围仅用于智能圆角，不限制材质准入和自定义样式。
     static boolean adaptiveScope(String name) {
         return name != null && !name.trim().isEmpty() && !"android".equals(name)
             && !HOST.equals(name) && !"com.android.mms".equals(name);

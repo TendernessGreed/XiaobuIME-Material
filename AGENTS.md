@@ -14,13 +14,13 @@
 
 | 项目 | 当前配置 |
 | --- | --- |
-| 版本基线 | V1.8，versionCode 为 2612180 |
+| 版本基线 | V2.0，versionCode 为 2612210 |
 | 模块包名 | `com.xiaobuIME.material`，注意大小写 |
 | 宿主与静态作用域 | 仅 `com.oplus.keyboard` |
 | Android | minSdk 34、targetSdk 35、compileSdk 37.1，仅 arm64-v8a |
 | 构建 | Gradle Wrapper 9.4.1、Android Gradle Plugin 9.2.1、Java 源码级别 17 |
 | 界面 | Kotlin 2.4.20、Jetpack Compose、COUI-Kit 17.0.1 |
-| Hook | Java、libxposed API 102.0.0（compileOnly）、项目自有 DEX 定位器 |
+| Hook | Java、libxposed API 102.0.0（compileOnly）、Rust DEX 定位器与材质策略 |
 
 ## 3. 目录与关键模块
 
@@ -32,7 +32,8 @@
 | `src/main/AndroidManifest.xml`、`src/main/res/` | 权限、入口、桌面别名、日志分享范围、文案、图标和亮暗资源 |
 | `src/main/resources/META-INF/xposed/` | `java_init.list` 指定入口，`module.prop` 声明框架配置，`scope.list` 限定宿主 |
 | Java · `GlassModule.java` | 安装 Hook，处理输入会话、应用准入、材质参数、圆角、状态查询与宿主重启 |
-| Java · `MaterialFinder.java`、`MaterialConditions.java` | 前者按 DEX 特征定位接口，后者读取已识别宿主的 SDK、材质、主题与夜间模式状态 |
+| `native/` | Rust DEX 定位器、材质准入、圆角、颜色计算和 JNI 桥接 |
+| Java · `MaterialFinder.java`、`MaterialConditions.java` | 前者读取 APK 并调用 Rust 定位器，后者读取宿主的 SDK、材质、主题与夜间模式状态 |
 | Java · `Policy.java`、`CornerSettings.java` | 纯策略、默认值、设置键名、配置同步及宿主日志接收 |
 | Java · `Diagnostics.java`、`LogStore.java`、`LspImport.java` | 诊断采集、本地日志管理及导入处理辅助代码。当前界面没有 LSPosed 日志导入入口 |
 | Kotlin · `StatusActivity.kt`、`DiagnosticReport.kt` | 首页、样式页、状态轮询、输入测试、设置交互、诊断报告及导出 |
@@ -41,11 +42,12 @@
 
 ## 4. 环境与构建
 
-按 CI 配置使用 JDK 21、Python 3.11、Android SDK Platform 37.1 和 Build Tools 36.0.0。设置 `JAVA_HOME` 与 `ANDROID_HOME` 指向各自根目录。首次构建需联网。实机操作另需 Platform Tools、已授权的 ADB 连接及支持相应 API 的 LSPosed 环境。
+按 CI 配置使用 JDK 21、Python 3.11、Android SDK Platform 37.1 和 Build Tools 36.0.0。设置 `JAVA_HOME` 与 `ANDROID_HOME` 指向各自根目录。另需 Android NDK r28c、Rust stable、Cargo 和桌面 C 链接器。首次构建需联网。实机操作另需 Platform Tools、已授权的 ADB 连接及支持相应 API 的 LSPosed 环境。
 
 以下命令从仓库根目录执行。使用项目 Wrapper，无需全局 Gradle。可先激活独立 Python 虚拟环境。
 
 ```sh
+rustup target add aarch64-linux-android
 python -m pip install -r test/requirements.txt
 python build.py
 python test/verify.py
@@ -72,17 +74,17 @@ python test/compat.py "/path/to/keyboard.apk"
 
 ### 实机回归
 
-仅在用户授权的测试设备上执行。先确认目标设备与签名。签名不一致时不要擅自卸载已有应用。以下为 V1.8 示例，多台设备时用 `adb -s <设备序列号>` 指定设备。
+仅在用户授权的测试设备上执行。先确认目标设备与签名。签名不一致时不要擅自卸载已有应用。以下为 V2.0 示例，多台设备时用 `adb -s <设备序列号>` 指定设备。
 
 ```sh
 adb devices
-adb install -r build/XiaobuIME-Material-v1.8-arm64-v8a.apk
+adb install -r build/XiaobuIME-Material-v2.0-arm64-v8a.apk
 adb shell am start -n com.xiaobuIME.material/.StatusActivity
 ```
 
 1. 将小布输入法设为默认输入法，在 LSPosed 启用模块，仅勾选小布输入法。首次启用后保存未提交文字，再在系统应用信息页强行停止一次小布输入法并重新调出。升级后也需重启宿主。
 2. 检查首页连接状态、两页输入框、滑动切页、键盘展开时的滑杆与重置、亮暗模式及桌面图标切换。
-3. 对照第三方与系统应用，测试搜索、多行编辑、聊天及未知场景。分别验证全局通透材质开关、智能圆角、自定义样式和全局生效。记录系统、宿主版本、开关组合与实际画面。
+（3）对照第三方与系统应用，测试搜索、多行编辑、聊天及未知场景。分别验证全局通透材质开关、智能圆角和自定义样式的全局覆盖。记录系统、宿主版本、开关组合与实际画面。
 4. 复现异常时开启「调试 → 记录日志」，在自动关闭前导出 `.log`。验证关闭记录后无法导出、仍可清空。分享前检查隐私。
 
 「模块运行中」只说明宿主已接入。分别核查原始判断、干预结果、材质接口调用和实际渲染。完整机型、系统与输入法版本兼容矩阵：待补充。
@@ -92,8 +94,7 @@ adb shell am start -n com.xiaobuIME.material/.StatusActivity
 - 沿用 Java Hook、Kotlin Compose 和 COUI 界面分工。使用 UTF-8，新增注释默认中文，解释兼容性原因和失败回退。PowerShell 搜索优先使用 `Get-ChildItem` 和 `Select-String`。
 - 「启用全局通透材质」默认开启，关闭时保留宿主原生行为。开启后在已识别接口上同时解除夜间模式与主题/皮肤限制，不再区分系统、第三方应用或普通模式的包名排除名单；在材质调用链中将低于 40 的 Oplus SDK 数值按 40 继续，并将指定内部材质状态对象视为开启。若按日志特征找到宿主静态 Collection，且其包含 `com.heytap.quicksearchbox`、`com.android.contacts` 中任一基准包名，会在准入前及 `onStartInput`、`onStartInputView` 中将当前包名加入宿主内存名单；关闭时移除模块追加的项，不可用或写入失败时只记录诊断并保留准入覆盖。原始诊断读取仍显示宿主原值。不修改夜间偏好、主题设置或系统全局设置，也不保证补足设备缺失的渲染能力。
 - 宿主 `1.9.25.17-mkt` 的准入判断为固定包名分支而非集合，实测其方法内静态字段中没有包名名单，因此该版本不执行名单写入，只依靠准入返回值覆盖；其他版本若提供集合则会自动接入。排查名单问题时先看诊断报告的“宿主原生模糊应用名单”一行，区分“未提供候选字段”“候选不是集合”“固定判断”与“读取/写入失败”。
-- 不要将「全局生效」与「启用全局通透材质」混用，前者只决定自定义样式的覆盖范围。智能圆角与自定义样式的范围仍按原规则处理。
-- 智能圆角、自定义样式和全局生效默认开启。新增设置时核对 UI、持久化、冷启动同步、运行时同步、宿主读取和测试。保留已有用户选择。
+自定义样式开启后固定全局生效。「启用全局通透材质」控制材质总开关。智能圆角和自定义样式默认开启。新增设置时核对 UI、持久化、冷启动同步、运行时同步、宿主读取和测试。
 - 不按宿主版本号硬性放行。遇到混淆变化、反射失败或特征冲突时，保留原生路径并记录必要诊断。未知状态与明确失败分开处理。避免在按键热路径扫描 DEX 或执行阻塞 I/O。
 - 保留签名权限、定向通信及发送方校验。日志仅存本地，默认关闭，最长 30 分钟、最多 2 MB。不记录输入内容、剪贴板或聊天记录，不自动上传日志。
 

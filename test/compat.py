@@ -32,9 +32,9 @@ public class Engine {
 '''
 with TemporaryDirectory(dir=root/"build") as temp:
     w=Path(temp)
-    run([javac,"-encoding","UTF-8","-d",w,root/"src/main/java/com/xiaobuIME/material/MaterialFinder.java",root/"test/FinderTest.java"],check=True)
+    run([javac,"-encoding","UTF-8","-d",w,root/"src/main/java/com/xiaobuIME/material/MaterialFinder.java",root/"src/main/java/com/xiaobuIME/material/NativeCore.java",root/"test/FinderTest.java"],check=True)
     def check(p,*args):
-        run([java,"-cp",w,test,p,*args],check=True)
+        run([java,"-Xcheck:jni","-Djava.library.path="+str(root/"native/target/release"),"-cp",w,test,p,*args],check=True)
     if len(sys.argv)>1:
         check(Path(sys.argv[1]),"D","com.oplus.drs.core.db.a")
     check(root/"build/outputs/apk/release/XiaobuIME-Material-release-unsigned.apk")
@@ -54,3 +54,57 @@ with TemporaryDirectory(dir=root/"build") as temp:
     fixture("no-package-field",sample.replace("editor.packageName","editor.toString()"),False)
     fixture("ambiguous",sample.replace("public void apply", "boolean alt(EditorInfo e){return e.packageName!=null;} public void apply")
             .replace("mode = allows(editor);","mode = allows(editor) && alt(editor);"),False)
+    # 多 DEX 样本将材质调用方与准入判断拆开，同时验证字段、主题读取与圆角接口。
+    from zipfile import ZipFile
+    engine=sample.replace("public void apply", "static Object list; public void apply").replace(
+        'System.out.println("applyBlurEnable pkg=");',
+        'System.out.println("applyBlurEnable pkg="); System.out.println(" blurApp="); System.out.println(list);')
+    engine=engine.replace("public boolean allows", "public static boolean allows")
+    split=engine.index("    public static boolean allows")
+    end=engine.index("    static Object list;")
+    engine=(engine[:split]+engine[end:]).replace("allows(","Gate.allows(").rstrip()[:-1]+"""
+        static boolean enabled;
+        static Engine prop;
+        boolean getValue(){return enabled;}
+        static boolean theme(){
+            System.out.println("key_day_night_mode");
+            System.out.println("MODE_FOLLOW_SYS");
+            return enabled;
+        }
+        static boolean read(){return enabled && prop.getValue() && theme();}
+        com.oplus.view.ViewRootManager root;
+        void getKbBackgroundView(){}
+        void corners(){
+            getKbBackgroundView();
+            root.setCornerRadius();
+            new Edge(null,true,1f,2f,3f,4f);
+        }
+        void style(){
+            root.setBlurParams();
+            root.setBlurRadius();
+            root.getBackgroundBlurDrawable();
+        }
+    }
+    class Edge { Edge(android.view.ViewGroup v, boolean z, float a, float b, float c, float d){} }
+    class Gate {
+    """+engine[split:end]+"}"
+    stub=w/"ViewRootManager.java"
+    stub.write_text("""package com.oplus.view;
+        public class ViewRootManager {
+            public void setCornerRadius(){} public void setBlurParams(){}
+            public void setBlurRadius(){} public void getBackgroundBlurDrawable(){}
+        }""",encoding="utf-8")
+    (w/"Engine.java").write_text(engine,encoding="utf-8")
+    run([javac,"--release","11","-cp",jar,"-d",w,w/"Engine.java",stub],check=True)
+    out=w/"multi.zip"
+    with ZipFile(out,"w") as combined:
+        for name,entry in (("Engine","classes.dex"),("Gate","classes2.dex")):
+            part=w/(name+".zip")
+            run([java,"-cp",d8,"com.android.tools.r8.D8","--min-api","34","--lib",jar,
+                 "--output",part,w/("demo/skins/"+name+".class")],check=True)
+            with ZipFile(part) as src:
+                combined.writestr(entry,src.read("classes.dex"))
+    check(out,"allows","demo.skins.Gate","full")
+    with ZipFile(w/"invalid.zip","w") as broken:
+        broken.writestr("classes.dex",bytes(112))
+    check(w/"invalid.zip","invalid")
