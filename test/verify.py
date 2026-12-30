@@ -81,8 +81,8 @@ with ZipFile(out) as z:
     assert not any(t in b"".join(dexes) for t in [b"force_material",b"material_force"])
     assert "夜间模式未跟随系统，可能影响通透材质。" not in strings and "repair" not in strings
     assert {"依据场景自适应输入法圆角。","悬浮键盘保留原生圆角。","统一样式","亮色模式","暗色模式",
-            "按键圆角","横向间距","纵向间距","按键大小","文字颜色","本页所有条件需要重新呼出小布输入法生效。"} <= set(strings)
-    assert not {"需重新呼出小布输入法生效。","需重启小布输入法生效。","材质底色","按键不透明度","按下反馈不透明度","按键文字颜色","黑名单","独立配置","按键布局","文字与符号颜色","普通按键不透明度","功能按键不透明度","使用原生样式，已选参数保留。"} & set(strings)
+            "按键圆角","横向间距","纵向间距","按键大小","文字颜色","本页所有调节需要重新呼出小布输入法生效。"} <= set(strings)
+    assert not {"本页所有条件需要重新呼出小布输入法生效。","需重新呼出小布输入法生效。","需重启小布输入法生效。","材质底色","按键不透明度","按下反馈不透明度","按键文字颜色","黑名单","独立配置","按键布局","文字与符号颜色","普通按键不透明度","功能按键不透明度","使用原生样式，已选参数保留。"} & set(strings)
     assert module.get_class("L"+main.replace(".", "/")+";").get_superclassname() == "Lio/github/libxposed/api/XposedModule;"
     assert not any(c.get_name().startswith("Lio/github/libxposed/") for c in module.get_classes())
     calls = [i.get_output() for m in module.get_encoded_methods()
