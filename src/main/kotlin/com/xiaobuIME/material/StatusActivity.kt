@@ -755,7 +755,7 @@ class StatusActivity : ComponentActivity() {
                 if(keys){keysEnabled=it;saveStyle()} else {custom=it;saveStyle()}
             }
         }
-        if(keys) Label("本页所有条件需要重新呼出小布输入法生效。",13,muted,
+        if(keys) Label("本页所有调节需要重新呼出小布输入法生效。",13,muted,
             mod=Modifier.padding(horizontal=14.dp).padding(top=8.dp))
         if(active) {
             Seg(listOf("统一样式","亮色模式","暗色模式"),if(keys)keyMode else mode){
