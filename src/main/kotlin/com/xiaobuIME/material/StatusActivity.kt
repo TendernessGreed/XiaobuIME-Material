@@ -20,6 +20,12 @@ import com.itos.coui.backdrop.drawCouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.slider.Slider
+import com.itos.coui.segmentbutton.SegmentedControl
+import com.itos.coui.sheet.BottomSheet
+import com.itos.coui.sheet.CouiSheetButton
+import androidx.core.graphics.drawable.toBitmap
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.roundToInt
 import android.content.ComponentName
 import android.content.Intent
@@ -63,7 +69,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.itos.coui.theme.CouiTheme
 
-private const val SMART_NOTE = "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。"
 private val Blue = Color(0xFF0085FF)
 private val Green = Color(0xFF09B553)
 private val Amber = Color(0xFFDB8200)
@@ -78,9 +83,149 @@ class StatusActivity : ComponentActivity() {
     private var enabled by mutableStateOf(true)
     private var smart by mutableStateOf(Policy.SMART_DEFAULT)
     private var custom by mutableStateOf(Policy.CUSTOM_DEFAULT)
-    private var rgb by mutableIntStateOf(-1)
-    private var opacity by mutableIntStateOf(-1)
-    private var blurRadius by mutableIntStateOf(-1)
+    private var mode by mutableIntStateOf(0)
+    private val profiles=List(3) { List(StyleRules.COUNT){-1}.toMutableStateList() }
+    private val current get()=profiles[mode]
+    private var rgb:Int
+        get()=current[0]
+        set(value){current[0]=value}
+    private var opacity:Int
+        get()=current[1]
+        set(value){current[1]=value}
+    private var blurRadius:Int
+        get()=current[2]
+        set(value){current[2]=value}
+    private var radii by mutableStateOf(StyleRules.DEFAULT_CORNERS.toList())
+    private var keysEnabled by mutableStateOf(true)
+    private var keyMode by mutableIntStateOf(0)
+    private val keyValues get()=profiles[keyMode]
+    private var pickingText by mutableStateOf(false)
+    private fun readProfiles() {
+        val obj=StyleRules.parse(prefs.getString("profiles","")?:"")
+        mode=obj.optInt("mode",0).coerceIn(0,2)
+        profiles.forEachIndexed { i,values ->
+            val a=obj.optJSONArray("p$i")
+            values.indices.forEach { n ->
+                values[n]=a?.optInt(n,-1) ?: when(n) {
+                    0 -> prefs.getInt(Policy.RGB,-1)
+                    1 -> prefs.getInt(Policy.ALPHA,-1)
+                    2 -> prefs.getInt(Policy.BLUR,-1)
+                    else -> -1
+                }
+            }
+        }
+        obj.optJSONArray("r")?.let { a->radii=List(5){a.optInt(it,radii[it])} }
+        keysEnabled=obj.optBoolean("keysEnabled",custom)
+        keyMode=obj.optInt("keyMode",mode).coerceIn(0,2)
+        profiles.forEach { values ->
+            values[4]=-1 // 兼容旧版配置，按下反馈恢复原生。
+            for(i in 10..12) values[i]=values[9]
+        }
+
+    }
+    private fun packProfiles():String {
+        val obj=JSONObject().put("mode",mode).put("r",JSONArray(radii))
+        profiles.forEachIndexed { i,values -> obj.put("p$i",JSONArray(values)) }
+        return obj.put("keyMode",keyMode).put("keysEnabled",keysEnabled).toString()
+
+    }
+    private val cornerSheet=mutableStateOf(false)
+
+    private val stops=listOf(-1,0,4,8,12,16,20,24,28,32)
+
+    @Composable private fun Seg(labels:List<String>,selected:Int,change:(Int)->Unit) {
+        SegmentedControl(Modifier.fillMaxWidth().keepInputFocus().padding(vertical=12.dp),
+            labels=labels,selectedIndex=selected,onSelected=change)
+    }
+    @Composable private fun LinkRow(title:String,note:String="",action:()->Unit) {
+        Row(Modifier.fillMaxWidth().clickable(interactionSource=null,indication=null,onClick=action).heightIn(min=54.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Label(title,mod=Modifier.weight(1f))
+            Label(note,14,muted)
+            Label("  〉",14,muted)
+        }
+    }
+
+    @Composable private fun EditorSheet(visible:MutableState<Boolean>,title:String,reset:(()->Unit)?=null,
+        done:()->Unit,body:@Composable ColumnScope.()->Unit) {
+        BottomSheet(visible=visible,titleContent={ Text(text=title,kind=CouiTextKind.SheetTitle) },
+            leadingButton=CouiSheetButton(onClick={ if(reset==null) visible.value=false else reset() },
+                label=if(reset==null)"取消" else "恢复默认",enabled=visible.value),
+            trailingButton=CouiSheetButton(onClick={ done();saveStyle();visible.value=false },label="完成",enabled=visible.value)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=8.dp),content=body)
+        }
+    }
+    @Composable private fun CornerPanel() {
+        var draft by remember(cornerSheet.value){mutableStateOf(radii)}
+        EditorSheet(cornerSheet,"自定义圆角",{draft=StyleRules.DEFAULT_CORNERS.toList()},{radii=draft}) {
+            listOf("搜索场景","多行编辑","聊天评论","未知场景","系统应用").forEachIndexed { i,title ->
+                val value=draft[i]
+                Detail(title,when(value){ -1->"原生";0->"直角";else->"$value dp" },Blue)
+                Slider(Modifier.fillMaxWidth().semantics {contentDescription=title},
+                    stops.indexOf(value).coerceAtLeast(0).toFloat(),{ pos->
+                        draft=draft.toMutableList().apply { this[i]=stops[pos.roundToInt().coerceIn(stops.indices)] }
+                    },valueRange=0f..stops.lastIndex.toFloat(),steps=stops.size-2,showTickMarks=true)
+            }
+            Box(Modifier.fillMaxWidth().padding(vertical=12.dp),contentAlignment=Alignment.Center){
+                Label("悬浮键盘保留原生圆角。",13,muted)
+            }
+        }
+    }
+    private fun setInk(value:Int) {
+        for(i in 9..12) keyValues[i]=value
+        saveStyle()
+    }
+    @Composable private fun KeyColor() {
+        val v=keyValues[9]
+        Row(Modifier.fillMaxWidth().padding(top=14.dp),verticalAlignment=Alignment.CenterVertically) {
+            Label("文字颜色",mod=Modifier.weight(1f))
+            Label(if(v<0)"跟随主题" else "#%06X".format(v),14,muted)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().keepInputFocus().padding(bottom=12.dp)) {
+            for(c in listOf(-1,0x191a1c,0xffffff,0x8a909e,0x0085ff,0x9876ef,0xe15a63,-2)) {
+                val fill=when(c) {
+                    -1->Brush.horizontalGradient(listOf(Color.White,Color.DarkGray))
+                    -2->Brush.sweepGradient(listOf(Color.Red,Color.Yellow,Color.Green,Color.Blue,Color.Red))
+                    else->SolidColor(Color(c or 0xff000000.toInt()))
+                }
+                Box(Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).clickable {
+                    if(c==-2){pickingText=true;picker=true} else setInk(c)
+                }.border(if(v==c)2.dp else 1.dp,if(v==c)Blue else muted.copy(alpha=.2f),CircleShape)
+                    .padding(3.dp).background(fill,CircleShape),contentAlignment=Alignment.Center) {
+                    if(c==-2) Label("+",15,Color.White,true)
+                }
+            }
+        }
+    }
+
+    @Composable private fun ExtraSlider(name:String,index:Int,original:Int,max:Int,unit:String,min:Int=0) {
+        val value=keyValues[index].takeIf{it>=0}?:original
+        SliderHeader(name,"$value$unit"){keyValues[index]=-1;saveStyle()}
+        val discrete=index in StyleRules.RADIUS..StyleRules.Y
+        NumericSlider(value-min,max-min,finished={saveStyle()},discrete=discrete) {
+            keyValues[index]=it+min
+            if(!main.hasCallbacks(pendingStyle)) main.postDelayed(pendingStyle,64)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    @Composable private fun KeyBlocks(){
+        Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
+            KeyColor()
+            DividerLine()
+
+            ExtraSlider("不透明度",StyleRules.KEY,75,100,"%")
+            DividerLine()
+            ExtraSlider("按键大小",StyleRules.SIZE,100,110,"%",80)
+            DividerLine()
+            ExtraSlider("按键圆角",StyleRules.RADIUS,10,20," dp")
+            DividerLine()
+            ExtraSlider("横向间距",StyleRules.X,4,10," dp")
+            DividerLine()
+            ExtraSlider("纵向间距",StyleRules.Y,5,12," dp")
+        }
+    }
+
     private var nativeAlpha by mutableIntStateOf(-1)
     private var nativeBlur by mutableIntStateOf(-1)
     private var styleReady by mutableStateOf<Boolean?>(null)
@@ -155,9 +300,7 @@ class StatusActivity : ComponentActivity() {
         enabled=prefs.getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT)
         smart=prefs.getBoolean(Policy.SMART,Policy.SMART_DEFAULT)
         custom=prefs.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT)
-        rgb=prefs.getInt(Policy.RGB,-1)
-        opacity=prefs.getInt(Policy.ALPHA,-1)
-        blurRadius=prefs.getInt(Policy.BLUR,-1)
+        readProfiles()
         desktop=packageManager.getComponentEnabledSetting(icon)!=PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         host=try { packageManager.getPackageInfo(Policy.HOST, PackageManager.PackageInfoFlags.of(0L)).versionName ?: "未知版本" }
             catch (_:PackageManager.NameNotFoundException) { null }
@@ -225,7 +368,6 @@ class StatusActivity : ComponentActivity() {
         if(on) Diagnostics.record(this,"INFO","用户开启记录日志，最长 30 分钟")
         refresh()
     }
-
 
     @Composable private fun LogPanel() {
         var minutes by remember { mutableIntStateOf(0) }
@@ -459,12 +601,14 @@ class StatusActivity : ComponentActivity() {
     private fun keepsFocus(point:Offset)=picker || boxes.any { it.contains(point) } ||
         keepFocusAreas.values.any { it.contains(point) }
 
-    private val boxes=arrayOf(Rect.Zero,Rect.Zero)
+    private val boxes=Array(3){Rect.Zero}
+    private val testValues=Array(3){""}
     @Composable private fun InputTest(index:Int) {
         DisposableEffect(index) { onDispose { boxes[index]=Rect.Zero } }
         Section("输入测试")
-        var value by remember { mutableStateOf("") }
-        BasicTextField(value,{value=it},singleLine=true,textStyle=TextStyle(color=ink,fontSize=16.sp),
+        var value by remember { mutableStateOf(testValues[index]) }
+        BasicTextField(value,{value=it;testValues[index]=it},singleLine=true,textStyle=TextStyle(color=ink,fontSize=16.sp),
+
             cursorBrush=SolidColor(Blue),modifier=Modifier.fillMaxWidth().background(paper,Card)
                 .onGloballyPositioned { boxes[index]=it.boundsInRoot() },
             decorationBox={ field ->
@@ -486,8 +630,8 @@ class StatusActivity : ComponentActivity() {
             })
     }
     @Composable private fun Setting(name:String,checked:Boolean,active:Boolean=true,change:(Boolean)->Unit) {
-        Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
-            Label(name,16,if(active) ink else muted,mod=Modifier.weight(1f).clickable(enabled=active){ change(!checked) }.padding(vertical=13.dp))
+        Row(Modifier.fillMaxWidth().keepInputFocus().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
+            Label(name,16,if(active) ink else muted,mod=Modifier.weight(1f).clickable(interactionSource=null,indication=null,enabled=active){ change(!checked) }.padding(vertical=13.dp))
             Switch(checked=checked,onCheckedChange=change,enabled=active)
         }
     }
@@ -500,7 +644,7 @@ class StatusActivity : ComponentActivity() {
                 Label("V" + BuildConfig.VERSION_NAME, 14, muted)
             }
             DividerLine()
-            Column(Modifier.fillMaxWidth().clickable(onClickLabel="打开 GitHub 仓库") {
+            Column(Modifier.fillMaxWidth().clickable(interactionSource=null,indication=null,onClickLabel="打开 GitHub 仓库") {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(repository)))
                 } catch (_: android.content.ActivityNotFoundException) {
@@ -516,23 +660,25 @@ class StatusActivity : ComponentActivity() {
     private val pendingStyle=Runnable { saveStyle() }
     private fun saveStyle() {
         main.removeCallbacks(pendingStyle)
-        prefs.edit().putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
-            .putInt(Policy.ALPHA,opacity).putInt(Policy.BLUR,blurRadius).apply()
+        prefs.edit().putBoolean(Policy.CUSTOM,custom).putString("profiles",packProfiles())
+            .putInt(Policy.RGB,profiles[0][0]).putInt(Policy.ALPHA,profiles[0][1])
+            .putInt(Policy.BLUR,profiles[0][2]).apply()
         refresh()
     }
 
     // COUI 将非原始浮点值的回传视为外部设值并中止手势。仅显示和持久化时取整。
-    @Composable private fun NumericSlider(value:Int,max:Int,finished:()->Unit={},change:(Int)->Unit) {
+    @Composable private fun NumericSlider(value:Int,max:Int,finished:()->Unit={},discrete:Boolean=false,change:(Int)->Unit) {
         var position by remember { mutableFloatStateOf(value.toFloat()) }
         val shown=if(position.roundToInt()==value) position else value.toFloat()
         Slider(Modifier.fillMaxWidth().keepInputFocus(),shown,{
             position=it
             change(it.roundToInt())
-        },valueRange=0f..max.toFloat(),onValueChangeFinished=finished)
+        },valueRange=0f..max.toFloat(),steps=if(discrete) max-1 else 0,
+            showTickMarks=discrete,onValueChangeFinished=finished)
     }
 
-    @Composable private fun ResetButton(target:String,enabled:Boolean=true,onClick:()->Unit) {
-        Box(Modifier.keepInputFocus().heightIn(min=48.dp),contentAlignment=Alignment.Center) {
+    @Composable private fun ResetButton(target:String,enabled:Boolean=true,slider:Boolean=false,onClick:()->Unit) {
+        Box(Modifier.keepInputFocus().heightIn(min=48.dp).padding(top=if(slider)12.dp else 0.dp),contentAlignment=Alignment.Center) {
             Button(
                 modifier=Modifier.widthIn(min=48.dp).heightIn(min=32.dp)
                     .semantics { contentDescription="重置$target" },
@@ -546,17 +692,22 @@ class StatusActivity : ComponentActivity() {
         }
     }
 
+    // 标题与数值下移，保留重置按钮和滑杆的完整触控区域。
+    @Composable private fun SliderHeader(name:String,value:String,reset:()->Unit) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Label(name,mod=Modifier.weight(1f).padding(top=12.dp))
+            Label(value,14,Blue,mod=Modifier.padding(top=12.dp))
+            Spacer(Modifier.width(10.dp))
+            ResetButton(name,slider=true,onClick=reset)
+        }
+    }
+
     @Composable private fun StyleSlider(name:String,current:Int,original:Int,max:Int,unit:String,change:(Int)->Unit) {
         val value=if(current>=0) current else original
         DividerLine()
-        Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
-            Label(name,mod=Modifier.weight(1f))
-            Label("$value$unit",14,Blue)
-            Spacer(Modifier.width(10.dp))
-            ResetButton(name) {
-                change(-1)
-                saveStyle()
-            }
+        SliderHeader(name,"$value$unit") {
+            change(-1)
+            saveStyle()
         }
         NumericSlider(value.coerceIn(0,max),max,finished={saveStyle()}) {
             change(it)
@@ -568,19 +719,52 @@ class StatusActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun StylePage(testHeight:androidx.compose.ui.unit.Dp) {
+    @Composable private fun RestartButton(home:Boolean=false) {
+        val ready=start!=0L && requested==0L
+        val manual=home && host!=null && diagnosticState == -2 && start==0L && requested==0L
+        Button(modifier=Modifier.padding(horizontal=if(home)12.dp else 0.dp)
+            .padding(top=if(home)22.dp else 18.dp).fillMaxWidth().heightIn(min=48.dp),
+            onClick={if(manual) openKeyboardDetails() else target=start},
+            enabled=ready || manual,style=CouiButtonStyle.Primary) {
+            Label(if(manual) "打开小布输入法应用信息" else "重启小布输入法",16,Color.White,true)
+        }
+        val noteStyle=TextStyle(color=muted,fontSize=13.sp,lineHeight=18.sp,
+            textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+        val tip=when {
+            manual -> "请先保存未提交的文字，在应用信息页点击「强行停止」，返回后点击输入测试框重新调出键盘。"
+            outcome.isNotEmpty() -> outcome
+            !ready -> "连接小布输入法后即可重启。"
+            home -> "重启后，下次输入时会重新加载小布输入法。"
+            else -> null
+        }
+        if(tip!=null) BasicText(tip,Modifier.fillMaxWidth().padding(horizontal=8.dp)
+            .padding(vertical=8.dp),style=noteStyle)
+    }
 
-        val active=enabled && custom
+    @Composable private fun StylePage(index:Int,testHeight:androidx.compose.ui.unit.Dp) {
+        val keys=index==2
+        val checked=if(keys) keysEnabled else custom
+        val active=enabled && checked
+
         // 优先显示宿主实时回报。尚未收到时使用 1.9.25.17-mkt 实测值，不写入自定义设置。
         val a=nativeAlpha.takeIf { it>=0 } ?: 80
         val r=nativeBlur.takeIf { it>=0 } ?: 150
 
         Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
-            Setting("自定义样式",custom,enabled) {custom=it;saveStyle()}
-            if(active) {
-                DividerLine()
+            Setting(if(keys)"自定义按键样式" else "自定义键盘样式",checked,enabled) {
+                if(keys){keysEnabled=it;saveStyle()} else {custom=it;saveStyle()}
+            }
+        }
+        if(keys) Label("本页所有条件需要重新呼出小布输入法生效。",13,muted,
+            mod=Modifier.padding(horizontal=14.dp).padding(top=8.dp))
+        if(active) {
+            Seg(listOf("统一样式","亮色模式","暗色模式"),if(keys)keyMode else mode){
+                if(keys){keyMode=it;saveStyle()} else {mode=it;saveStyle()}
+            }
+            if(keys) KeyBlocks() else Column(Modifier.fillMaxWidth().background(paper,Card).padding(horizontal=16.dp)) {
+
                 Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Label("材质底色",mod=Modifier.weight(1f))
+                    Label("材质颜色",mod=Modifier.weight(1f))
                     Label(if(rgb<0) "跟随主题" else "#%06X".format(rgb),14,muted)
                 }
                 Row(Modifier.fillMaxWidth().keepInputFocus().padding(bottom=12.dp),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -591,7 +775,7 @@ class StatusActivity : ComponentActivity() {
                             else -> SolidColor(Color(c or 0xff000000.toInt()))
                         }
                         Box(Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).clickable {
-                            if (c == -2) picker=true else {rgb=c;saveStyle()}
+                            if (c == -2) {pickingText=false;picker=true} else {rgb=c;saveStyle()}
                         }.border(if(rgb==c) 2.dp else 0.dp,if(rgb==c) Blue else Color.Transparent,CircleShape)
                             .padding(4.dp).background(fill,CircleShape),contentAlignment=Alignment.Center) {
                             if (c == -2) Label("+",16,Color.White,true)
@@ -601,6 +785,7 @@ class StatusActivity : ComponentActivity() {
                 StyleSlider("不透明度",opacity,a,100,"%"){opacity=it}
                 StyleSlider("模糊半径",blurRadius,r,300," px"){blurRadius=it}
             }
+
         }
         val warning=when {
             !enabled -> "请先在首页启用全局通透材质。"
@@ -609,7 +794,8 @@ class StatusActivity : ComponentActivity() {
             else -> null
         }
         if(warning!=null) Label(warning,13,muted,mod=Modifier.padding(horizontal=14.dp,vertical=10.dp))
-        InputTest(1)
+        RestartButton()
+        InputTest(index)
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
             Label("背景测试，点击可更换图片",13,muted,mod=Modifier.weight(1f))
             ResetButton("测试背景",enabled=!loadingImage) { updateImage(reset=true) }
@@ -635,7 +821,7 @@ class StatusActivity : ComponentActivity() {
 
     // 使用同一窗口内的浮层，避免系统对话框切走输入法焦点。
     @Composable private fun ColorPanel() {
-        val base=if(rgb>=0) Color(rgb or 0xff000000.toInt()) else if(dark) Color(0xff242733) else Color(0xfff0f4ff)
+        val base=if(pickingText) keyValues[9].let{if(it<0) ink else Color(it or 0xff000000.toInt())} else if(rgb>=0) Color(rgb or 0xff000000.toInt()) else if(dark) Color(0xff242733) else Color(0xfff0f4ff)
         androidx.activity.compose.BackHandler { picker=false }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.38f))
             .clickable(interactionSource=null,indication=null) { picker=false }
@@ -644,7 +830,7 @@ class StatusActivity : ComponentActivity() {
             Column(Modifier.widthIn(max=390.dp).fillMaxWidth().background(paper,Card)
                 .clickable(interactionSource=null,indication=null) {}
                 .verticalScroll(rememberScrollState(),overscrollEffect=null).padding(20.dp)) {
-                Label("自选底色",19,ink,true)
+                Label(if(pickingText)"文字颜色" else "自选材质颜色",19,ink,true)
                 Spacer(Modifier.fillMaxWidth().padding(vertical=12.dp).height(46.dp).background(Color(draft or 0xff000000.toInt()),Card))
                 for ((shift,title) in listOf(16 to "红",8 to "绿",0 to "蓝")) {
                     val channel=draft shr shift and 255
@@ -655,20 +841,20 @@ class StatusActivity : ComponentActivity() {
                 }
                 Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     Button(Modifier.weight(1f),onClick={picker=false}) { Label("取消") }
-                    Button(Modifier.weight(1f),onClick={rgb=draft;saveStyle();picker=false},style=CouiButtonStyle.Primary) { Label("确定",16,Color.White) }
+                    Button(Modifier.weight(1f),onClick={if(pickingText)setInk(draft) else {rgb=draft;saveStyle()};picker=false},style=CouiButtonStyle.Primary) { Label("确定",16,Color.White) }
                 }
             }
         }
     }
 
     @Composable private fun Screen() {
-        val pager=rememberPagerState { 2 }
+        val pager=rememberPagerState { 3 }
         val scope=rememberCoroutineScope()
         val page=pager.currentPage
-        val homeScroll=rememberScrollState()
-        val styleScroll=rememberScrollState()
+        val scrolls=listOf(rememberScrollState(),rememberScrollState(),rememberScrollState())
         val backdrop=rememberCouiBackdrop()
-        val scroll=if(page==0) homeScroll else styleScroll
+        val scroll=scrolls[page]
+
         val view=androidx.compose.ui.platform.LocalView.current
         val density=androidx.compose.ui.platform.LocalDensity.current
         val testHeight=(androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp*.64f).dp.coerceAtLeast(360.dp)
@@ -688,19 +874,21 @@ class StatusActivity : ComponentActivity() {
         val horizontalInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
         val topInset=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
         val tabs=remember {
-            fun item(title:String,path:String):CouiNavigationItem {
+            fun item(title:String,path:String,outline:String=path):CouiNavigationItem {
                 fun icon(selected:Boolean)=ImageVector.Builder(title,24.dp,24.dp,24f,24f).apply {
-                    addPath(pathData=PathParser().parsePathString(path).toNodes(),pathFillType=PathFillType.EvenOdd,
+                    addPath(pathData=PathParser().parsePathString(if(selected) path else outline).toNodes(),pathFillType=PathFillType.EvenOdd,
                         fill=if(selected) SolidColor(Color.Black) else null,stroke=SolidColor(Color.Black),
                         strokeLineWidth=if(selected) .55f else 1.65f,strokeLineJoin=StrokeJoin.Round)
                 }.build()
                 return CouiNavigationItem(title,icon(false),icon(true))
             }
             listOf(item("首页","M3 10 Q3 9 4 8 L10 3 Q12 1.5 14 3 L20 8 Q21 9 21 10 V18 Q21 21 18 21 H6 Q3 21 3 18 Z M9 16 H15 V17 H9 Z"),
-                item("样式","M12 2 A10 10 0 1 0 12 22 Q16 22 15 19 Q13 15 17 15 Q22 15 22 11 Q21 2 12 2 Z M6 12 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 M9 7.5 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 M15 8.5 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0"))
+                item("键盘样式","M12 2 A10 10 0 1 0 12 22 Q16 22 15 19 Q13 15 17 15 Q22 15 22 11 Q21 2 12 2 Z M6 12 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 M9 7.5 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0 M15 8.5 a1.3 1.3 0 1 0 2.6 0 a1.3 1.3 0 1 0 -2.6 0"),
+                // 未选中时使用单线键帽，选中时用镂空字母，避免两条相邻轮廓叠成粗边。
+                item("按键样式",
+                    "M7 2H17Q22 2 22 7V17Q22 22 17 22H7Q2 22 2 17V7Q2 2 7 2Z M6.5 17.5L10.8 6.5H13.2L17.5 17.5H15L14.15 15H9.85L9 17.5Z M10.55 13H13.45L12 9Z",
+                    "M7 3H17Q21 3 21 7V17Q21 21 17 21H7Q3 21 3 17V7Q3 3 7 3Z M8 17L12 7L16 17 M9.4 13.5H14.6"))
         }
-        val ready=start!=0L && requested==0L
-        val manual=host!=null && diagnosticState == -2 && start==0L && requested==0L
         val focus=LocalFocusManager.current
         LaunchedEffect(pager.isScrollInProgress) { if(pager.isScrollInProgress) focus.clearFocus() }
         // 只观察外部轻触，不拦截开关操作或页面滚动。
@@ -722,10 +910,11 @@ class StatusActivity : ComponentActivity() {
             // 分页和滚动覆盖整个窗口，安全区只给页面内容留白。
             HorizontalPager(state=pager,modifier=Modifier.fillMaxSize().couiBackdrop(backdrop),
                 overscrollEffect=null) { index ->
+
                 Box(
                     Modifier.fillMaxSize()
                         .background(pageColor)
-                        .verticalScroll(if(index==0) homeScroll else styleScroll,overscrollEffect=null)
+                        .verticalScroll(scrolls[index],overscrollEffect=null)
                         .windowInsetsPadding(horizontalInsets),
                     contentAlignment=Alignment.TopCenter,
                 ) {
@@ -736,9 +925,9 @@ class StatusActivity : ComponentActivity() {
                                 bottom=90.dp+WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                             ),
                     ) {
-                        Label(getString(R.string.name),25,ink,true,Modifier.padding(start=8.dp,top=10.dp))
-                        Label(getString(R.string.description),13,muted,mod=Modifier.padding(start=8.dp,top=5.dp,bottom=15.dp))
-                        if (index==1) StylePage(testHeight) else {
+                        Label(if(index==2)"按键样式" else if(index==1)"键盘样式" else getString(R.string.name),25,ink,true,Modifier.padding(start=8.dp,top=10.dp))
+                        if(index!=0) Spacer(Modifier.height(14.dp)) else Label(getString(R.string.description),13,muted,mod=Modifier.padding(start=8.dp,top=5.dp,bottom=15.dp))
+                        if (index!=0) StylePage(index,testHeight) else {
                             Panel()
                             InputTest(0)
                             Section("模块设置")
@@ -755,8 +944,12 @@ class StatusActivity : ComponentActivity() {
                                     prefs.edit().putBoolean(Policy.SMART,it).apply()
                                     refresh()
                                 }
-                                Label(when { !enabled -> "开启全局通透材质后可用。"; smart -> SMART_NOTE; else -> "第三方应用中的全宽键盘统一使用直角。" },
+                                Label(when { !enabled -> "开启全局通透材质后可用。"; smart -> "依据场景自适应输入法圆角。"; else -> "第三方应用中的全宽键盘统一使用直角。" },
                                     13,muted,mod=Modifier.padding(bottom=14.dp))
+                                if(enabled && smart) {
+                                    DividerLine()
+                                    LinkRow("自定义圆角",if(radii==StyleRules.DEFAULT_CORNERS.toList())"默认" else "已调整"){cornerSheet.value=true}
+                                }
                                 if(status.warning && enabled) Label("当前版本未识别到键盘圆角，暂时沿用原生样式。",13,Amber,mod=Modifier.padding(bottom=12.dp))
                                 DividerLine()
                                 Setting("显示桌面图标",desktop) {
@@ -768,18 +961,7 @@ class StatusActivity : ComponentActivity() {
                                 Label(if(desktop) "关闭后，仍可从LSPosed的模块设置进入。" else "桌面图标已隐藏，可从LSPosed的模块设置进入。",
                                     13,muted,mod=Modifier.padding(bottom=14.dp))
                             }
-                            Button(modifier=Modifier.padding(horizontal=12.dp).padding(top=22.dp).fillMaxWidth().heightIn(min=48.dp),
-                                onClick={if(manual) openKeyboardDetails() else target=start},enabled=ready || manual,style=CouiButtonStyle.Primary) {
-                                Label(if(manual) "打开小布输入法应用信息" else "重启小布输入法",16,Color.White,true)
-                            }
-                            val tip=when {
-                                manual -> "请先保存未提交的文字，在应用信息页点击「强行停止」，返回后点击输入测试框重新调出键盘。"
-                                outcome.isNotEmpty() -> outcome
-                                !ready -> "连接小布输入法后即可重启。"
-                                else -> "重启后，下次输入时会重新加载小布输入法。"
-                            }
-                            BasicText(tip,Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),
-                                style=TextStyle(color=muted,fontSize=13.sp,lineHeight=18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center))
+                            RestartButton(home=true)
                             About()
                             LogPanel()
                         }
@@ -798,7 +980,9 @@ class StatusActivity : ComponentActivity() {
                         startY=topInset.toPx()*.85f,endY=size.height),blendMode=BlendMode.DstIn)
                 }))
             if (!WindowInsets.isImeVisible) NavigationBar(modifier=Modifier.align(Alignment.BottomCenter).windowInsetsPadding(horizontalInsets),
-                backdrop=backdrop,items=tabs,selectedIndex=page,onSelection={ focus.clearFocus(); scope.launch { pager.animateScrollToPage(it) } })
+                backdrop=backdrop,items=tabs,selectedIndex=page,onSelection={ focus.clearFocus(); scope.launch { if(kotlin.math.abs(it-page)>1) pager.scrollToPage(it) else pager.animateScrollToPage(it) } })
+            CornerPanel()
+
             if(picker) ColorPanel()
         }
         if(target!=0L) Dialog(onDismissRequest={target=0}) {

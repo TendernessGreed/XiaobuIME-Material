@@ -74,10 +74,11 @@ public final class GlassModule extends XposedModule {
         try { diag.framework=getFrameworkName()+" "+getFrameworkVersion()+" ("+getFrameworkVersionCode()+") API "+getApiVersion(); }
         catch (RuntimeException | LinkageError e) { diag.failure("框架信息",e); }
         SharedPreferences saved=app.getSharedPreferences(Policy.MODULE,0);
+        rules=new StyleRules(saved.getString("profiles",""));
         custom=saved.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT);
-        rgb=saved.getInt(Policy.RGB,-1);
-        alpha=saved.getInt(Policy.ALPHA,-1);
-        blur=saved.getInt(Policy.BLUR,-1);
+        baseRgb=rgb=saved.getInt(Policy.RGB,-1);
+        baseAlpha=alpha=saved.getInt(Policy.ALPHA,-1);
+        baseBlur=blur=saved.getInt(Policy.BLUR,-1);
         enabled=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.ENABLED,Policy.ENABLED_DEFAULT);
         smart=app.getSharedPreferences("com.xiaobuIME.material",0).getBoolean(Policy.SMART,Policy.SMART_DEFAULT);
         try {
@@ -141,11 +142,13 @@ public final class GlassModule extends XposedModule {
             hook(gate).setId("xiaobu_material_app").intercept(chain -> {
                 EditorInfo editor = (EditorInfo) chain.getArg(0);
                 String name = editor == null ? null : editor.packageName;
-                if (enabled) addNativeAllowlist(name);
+                currentPackage=name;
+                boolean allow=enabled;
+                if (allow) addNativeAllowlist(name);
                 Object original = chain.proceed();
                 if (!enabled && !diag.active()) return original;
                 Boolean allowed = original instanceof Boolean ? (Boolean) original : null;
-                int decision = Policy.admission(enabled,allowed,name);
+                int decision = Policy.admission(allow,allowed,name);
                 originalGate=Boolean.TRUE.equals(allowed);
                 gateAllowed=originalGate || decision==Policy.EXTENDED;
                 latest = decision;
@@ -155,6 +158,7 @@ public final class GlassModule extends XposedModule {
                 if (decision == Policy.EXTENDED) return Boolean.TRUE;
                 return original;
             });
+            installKeys(app,loader);
             installMaterialOverrides(material);
             state = Policy.LOADED;
             diag.event("INFO","材质判断 Hook 成功");
@@ -176,43 +180,160 @@ public final class GlassModule extends XposedModule {
         }
     }
 
-    private void scene(Context app, EditorInfo editor) {
-        styleTarget=enabled && editor!=null && Policy.styleTarget(editor.packageName);
-        radius=-1;
-        if (!enabled || editor==null || !Policy.adaptiveScope(editor.packageName)) return;
+    private volatile StyleRules rules=new StyleRules("");
+    private volatile String currentPackage;
+    private volatile int[] resolved;
+    private volatile boolean keyBackgroundHit, keyColorHit, keyPressHit;
+    private volatile boolean keyOverrides;
+    private int baseRgb=-1,baseAlpha=-1,baseBlur=-1;
+
+    // 仅在按键绘制调用栈内使用。状态随绘制结束释放，不保存任何输入内容。
+    private static final class Frame {
+        final int[] style;
+        final boolean digit;
+        android.graphics.drawable.Drawable background;
+        boolean pressed;
+        Frame(int[] style, boolean digit) {this.style=style;this.digit=digit;}
+    }
+    private final ThreadLocal<Frame> frame=new ThreadLocal<>();
+    private void installKeys(Context app,ClassLoader loader) {
         try {
-            ApplicationInfo info=app.getPackageManager().getApplicationInfo(editor.packageName,
-                    PackageManager.ApplicationInfoFlags.of(0));
-            boolean third=(info.flags & (ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))==0;
+            Class<?> view=loader.loadClass("com.oplus.keyboard.input.view.body.t");
+            Class<?> key=loader.loadClass("com.oplus.keyboard.base.entity.f");
+            Class<?> canvas=android.graphics.Canvas.class;
+            Class<?> drawable=android.graphics.drawable.Drawable.class;
+            Method draw=view.getDeclaredMethod("g",canvas,key);
+            Method lookup=view.getDeclaredMethod("j",key,boolean.class);
+            Method paint=view.getDeclaredMethod("e",canvas,drawable);
+            Field mark=key.getDeclaredField("t");
+            if(mark.getType()!=String.class || draw.getReturnType()!=void.class ||
+                lookup.getReturnType()!=drawable || !Modifier.isStatic(lookup.getModifiers()) ||
+                paint.getReturnType()!=void.class) return;
+            mark.setAccessible(true);
+            hook(draw).setId("xb_key_frame").intercept(chain->{
+                int[] s=resolved;
+                if(!keyOverrides || s==null || !styleTarget || !enabled || frame.get()!=null) return chain.proceed();
+                String label=null;
+                try {label=(String)mark.get(chain.getArg(1));} catch(Exception ignored) {}
+                frame.set(new Frame(s,label!=null && !label.isEmpty() && Character.isDigit(label.charAt(0))));
+                try {return chain.proceed();} finally {frame.remove();}
+            });
+            // j 统一选择 bgKeyNormalBlur、bgKeyNormal、bgFuncKeyNormal、
+            // bgEnterOtherNormal 及相应的 Pressed 背景；e 是宿主设置 alpha 之后的实际绘制入口。
+            hook(lookup).setId("xb_key_lookup").intercept(chain->{
+                Object result=chain.proceed();
+                Frame f=frame.get();
+                if(f!=null) {
+                    f.background=(android.graphics.drawable.Drawable)result;
+                    f.pressed=Boolean.TRUE.equals(chain.getArg(1));
+                }
+                return result;
+            });
+            hook(paint).setId("xb_key_paint").intercept(chain->{
+                Frame f=frame.get();
+                if(f==null || f.background==null || chain.getArg(1)!=f.background) return chain.proceed();
+                android.graphics.Canvas c=(android.graphics.Canvas)chain.getArg(0);
+                android.graphics.drawable.Drawable d=f.background;
+                android.graphics.Rect b=d.getBounds();
+                if(b.isEmpty()) return chain.proceed();
+                int[] s=f.style;
+                int opacity=f.pressed?-1:s[3],old=d.getAlpha(),save=c.save();
+                try {
+                    float density=app.getResources().getDisplayMetrics().density;
+                    keyBackgroundHit=true;
+                    if(f.pressed) keyPressHit=true;
+                    float scale=s[15]/1000f;
+                    float sx=Math.max(.2f,scale-s[16]*density/b.width());
+                    float sy=Math.max(.2f,scale-s[17]*density/b.height());
+                    c.scale(sx,sy,b.exactCenterX(),b.exactCenterY());
+                    if(s[5]>=0) {
+                        android.graphics.Path path=new android.graphics.Path();
+                        float r=s[5]*density;
+                        path.addRoundRect(b.left,b.top,b.right,b.bottom,r,r,android.graphics.Path.Direction.CW);
+                        c.clipPath(path);
+                    }
+                    if(opacity>=0) d.setAlpha(opacity);
+                    return chain.proceed();
+                } finally {
+                    c.restoreToCount(save);
+                    if(opacity>=0) d.setAlpha(old);
+                }
+            });
+            deoptimize(draw);
+            diag.hooks+="\n按键背景与布局已接入";
+            Class<?> type=loader.loadClass("com.oplus.keyboard.base.enums.KeyboardType");
+            Method color=loader.loadClass("c.a.c.i.obf.L").getDeclaredMethod("I",type,String.class);
+            if(!isStatic(color,Integer.class)) return;
+            hook(color).setId("xb_key_color").intercept(chain->{
+                Frame f=frame.get();
+                Object orig=chain.proceed();
+                if(f==null || !(orig instanceof Integer)) return orig;
+                int slot=switch(String.valueOf(chain.getArg(1))) {
+                    case "colorKeyMain" -> 9;
+                    case "colorKeyMark" -> f.digit?10:11;
+                    case "colorFuncIcon","colorFuncKey","colorEnterOtherText","colorKeyIconTint" -> 12;
+                    default -> -1;
+                };
+                if(slot>=0 && f.style[slot]>=0) keyColorHit=true;
+                return slot<0 || f.style[slot]<0 ? orig : Integer.valueOf(0xff000000|f.style[slot]);
+            });
+            deoptimize(view.getDeclaredMethod("n",key));
+            diag.hooks+="\n按键文字配色已接入";
+        } catch(ReflectiveOperationException | RuntimeException | LinkageError e) {
+            diag.failure("按键外观接口不匹配，保留未接入部分的原始效果",e);
+        }
+    }
+
+    private void scene(Context app, EditorInfo editor) {
+        currentPackage=editor==null?null:editor.packageName;
+        styleTarget=enabled && Policy.styleTarget(currentPackage);
+        resolved=null;
+        rgb=baseRgb; alpha=baseAlpha; blur=baseBlur;
+        radius=-1;
+        if (!styleTarget) return;
+        try {
+            ApplicationInfo info=null;
+            try { info=app.getPackageManager().getApplicationInfo(editor.packageName,PackageManager.ApplicationInfoFlags.of(0)); }
+            catch(PackageManager.NameNotFoundException ignored) {}
+            boolean third=info!=null && (info.flags & (ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))==0;
             boolean multi=(editor.inputType & InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT
                     && (editor.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE)!=0;
             // 仅读取编辑器公开的提示，不访问已输入的文字。评论框经常也带多行标志。
             boolean multiline=multi;
-            if (multi && editor.hintText!=null) {
+            boolean chat=false;
+            if (editor.hintText!=null) {
                 String hint=editor.hintText.toString();
                 if (hint.contains("评论") || hint.contains("回复") || hint.contains("留下你的想法")
-                        || hint.contains("发送消息") || hint.contains("说点什么")) multi=false;
+                        || hint.contains("发送消息") || hint.contains("说点什么")) {multi=false;chat=true;}
             }
             int action=editor.imeOptions & EditorInfo.IME_MASK_ACTION;
-            radius=Policy.editorCorners(editor.packageName,enabled,smart,third,action,multi);
+            int[] params=rules.resolve(currentPackage,android.content.res.Resources.getSystem().getConfiguration().isNightModeActive(),
+                    custom,third,smart,action,multi,chat,baseRgb,baseAlpha,baseBlur);
+            boolean used=false;
+            for(int i=3;i<13;i++) if(params[i]>=0) {used=true;break;}
+            keyOverrides=used;
+            resolved=params;
+            rgb=params[0];alpha=params[1];blur=params[2];
+            radius=info==null?-1:params[13];
             if(diag.active()) {
                 String kind=Policy.MODULE.equals(editor.packageName)?"模块测试":action==3?"搜索":
                         action==4?"发送/聊天":multi?"多行编辑":multiline?"评论/回复":"普通或未知";
                 diag.event("DEBUG","场景="+kind+" 多行标志="+multiline+" 应用="+(third?"第三方":"系统")+" 智能圆角="+smart
                         +" 目标="+(radius<0?"原生":radius+"dp")+" 样式="+styleReason());
             }
-        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { diag.failure("场景识别",ignored); }
+        } catch (RuntimeException ignored) { diag.failure("场景识别",ignored); }
     }
 
     private void refresh(Context app) {
         InputMethodService service=ime.get();
         Method m=writer;
-        if (service==null || m==null) return;
+        if (service==null || state!=Policy.LOADED) return;
         try {
             scene(app,service.getCurrentInputEditorInfo());
             Object owner=background.get();
             if (!service.isInputViewShown()) return;
-            if (owner!=null) m.invoke(owner);
+            if (owner!=null && m!=null) m.invoke(owner);
+            if(service.getWindow()!=null && service.getWindow().getWindow()!=null) invalidateKeyboard(service.getWindow().getWindow().getDecorView());
             if(diag.active()) diag.event("DEBUG","刷新 键盘背景="+(owner!=null)+" "+styleReason());
             Method apply=styleWriter;
             Object target=styleOwner.get();
@@ -222,15 +343,22 @@ public final class GlassModule extends XposedModule {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { diag.failure("材质刷新",ignored); }
     }
 
+    private static void invalidateKeyboard(android.view.View view) {
+        if(view instanceof ViewGroup group) {
+            for(int i=0;i<group.getChildCount();i++) invalidateKeyboard(group.getChildAt(i));
+        }
+        view.invalidate();
+    }
+
     private String styleReason() {
         if(!enabled) return "总开关关闭";
-        if(!custom) return "自定义关闭";
+        if(!custom && !useStyle()) return "自定义关闭";
         if(!styleTarget) return "不在生效范围";
         return useStyle()?"使用自定义参数":"参数均跟随原生";
     }
 
     private boolean useStyle() {
-        return enabled && styleTarget && custom && (rgb>=0 || alpha>=0 || blur>=0);
+        return enabled && styleTarget && (rgb>=0 || alpha>=0 || blur>=0);
     }
 
     // 限定在已识别的主键盘材质写入调用栈，避免波及其他窗口或弹出菜单。
@@ -384,7 +512,7 @@ public final class GlassModule extends XposedModule {
                 hook(start).setId("xiaobu_lifecycle_"+name).intercept(chain -> {
                     EditorInfo editor=(EditorInfo)chain.getArg(0);
                     addNativeAllowlist(editor==null?null:editor.packageName);
-                    if(match.corners==null) return chain.proceed();
+
                     if(diag.active()) diag.event("INFO","输入服务 "+name);
                     int old=radius;
                     scene(app,editor);
@@ -425,7 +553,7 @@ public final class GlassModule extends XposedModule {
                 return chain.proceed();
             }
             float px=dp*app.getResources().getDisplayMetrics().density;
-            float left=Math.min(px,(Float)chain.getArg(0)),right=Math.min(px,(Float)chain.getArg(1));
+            float left=px,right=px;
             Object result=chain.proceed(new Object[]{left,right,chain.getArg(2),chain.getArg(3)});
             if(diag.active()) diag.event("DEBUG","圆角 原生px="+chain.getArg(0)+"/"+chain.getArg(1)
                     +" 写入px="+left+"/"+right+" 悬浮特征=false");
@@ -440,8 +568,8 @@ public final class GlassModule extends XposedModule {
                         (Float)chain.getArg(5)!=0f) return chain.proceed();
                 Object[] args=chain.getArgs().toArray();
                 float px=dp*app.getResources().getDisplayMetrics().density;
-                args[2]=Math.min(px,(Float)args[2]);
-                args[3]=Math.min(px,(Float)args[3]);
+                args[2]=px;
+                args[3]=px;
                 Object result=chain.proceed(args);
                 diag.event("DEBUG","轮廓圆角已同步");
                 return result;
@@ -487,7 +615,7 @@ public final class GlassModule extends XposedModule {
         for(StackTraceElement frame:Thread.currentThread().getStackTrace()) {
             String owner=frame.getClassName();
             if(owner.equals("com.oplus.keyboard.base.util.f") ||
-               (owner.equals("com.oplus.keyboard.input.manager.v") && frame.getMethodName().equals("a"))) return true;
+               ((owner.equals("com.oplus.keyboard.input.manager.v") || owner.equals("com.oplus.keyboard.input.manager.A")) && frame.getMethodName().equals("a"))) return true;
         }
         return false;
     }
@@ -497,7 +625,7 @@ public final class GlassModule extends XposedModule {
         Class<?> type=check.getDeclaringClass();
         ClassLoader loader=type.getClassLoader();
         try {
-            Method sdk=loader.loadClass("com.oplus.dmp.sdk.d").getDeclaredMethod("v");
+            Method sdk=MaterialConditions.sdkMethod(loader);
             if(isStatic(sdk,int.class)) hook(sdk).setId("material_sdk").intercept(chain->{
                 Object value;
                 try { value=chain.proceed(); }
@@ -570,9 +698,12 @@ public final class GlassModule extends XposedModule {
             if (!Policy.ACTION.equals(intent.getAction())) return;
             try {
                 ResultReceiver reply = intent.getParcelableExtra("reply", ResultReceiver.class);
-                if (reply == null) return;
+                String config=intent.getStringExtra("profiles");
+                if(config==null) config=rules.source;
                 Bundle data = new Bundle();
                 diag.configure(context,intent,data);
+                if(diag.active()) data.putString("diagHooks",diag.hooks+"\n本进程按键绘制命中="+keyBackgroundHit
+                        +" 按下="+keyPressHit+" 配色="+keyColorHit);
                 data.putBoolean("diagEdge",edgeHook);
                 data.putBoolean("diagParams",paramsHook);
                 data.putBoolean("diagCheck",material!=null);
@@ -583,11 +714,12 @@ public final class GlassModule extends XposedModule {
                 int color=Policy.range(intent.getIntExtra(Policy.RGB,rgb),0xffffff);
                 int opacity=Policy.range(intent.getIntExtra(Policy.ALPHA,alpha),100);
                 int amount=Policy.range(intent.getIntExtra(Policy.BLUR,blur),300);
-                if (next!=smart || active!=enabled || use!=custom || color!=rgb || opacity!=alpha || amount!=blur) {
+                if (next!=smart || active!=enabled || use!=custom || color!=baseRgb || opacity!=baseAlpha || amount!=baseBlur || !config.equals(rules.source)) {
+                    if(!config.equals(rules.source)) rules=new StyleRules(config);
                     custom=use;
-                    rgb=color;
-                    alpha=opacity;
-                    blur=amount;
+                    baseRgb=rgb=color;
+                    baseAlpha=alpha=opacity;
+                    baseBlur=blur=amount;
                     if (active!=enabled) {
                         latest=Policy.WAITING;
                         gateAllowed=null;
@@ -598,7 +730,7 @@ public final class GlassModule extends XposedModule {
                     if(!enabled) removeAddedAllowlist();
                     smart=next;
                     context.getSharedPreferences("com.xiaobuIME.material",0).edit()
-                            .putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
+                            .putString("profiles",config).putBoolean(Policy.CUSTOM,custom).putInt(Policy.RGB,rgb)
                             .putInt(Policy.ALPHA,alpha).putInt(Policy.BLUR,blur)
                             .putBoolean(Policy.ENABLED,enabled).putBoolean(Policy.SMART,smart).apply();
                     if(diag.active()) diag.event("INFO","同步设置 总开关="+enabled+" 智能圆角="+smart+" 自定义="+custom
@@ -620,7 +752,7 @@ public final class GlassModule extends XposedModule {
                         if(inputSeen || latest!=Policy.WAITING) inspect(data);
                     } catch(ReflectiveOperationException | RuntimeException | LinkageError e) { diag.failure("材质状态读取",e); }
                 }
-                reply.send(state, data);
+                if(reply!=null) reply.send(state, data);
             } catch (RuntimeException ignored) { diag.failure("通信处理",ignored); }
         }
     }

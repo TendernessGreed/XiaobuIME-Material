@@ -2,6 +2,18 @@ package com.xiaobuIME.material;
 
 public final class PolicyTest {
     public static void main(String[] args) {
+        // JNI 参数顺序与宿主保持一致，区分 0 与沿用原生的 -1。
+        int[] profile=new int[57];
+        java.util.Arrays.fill(profile,-1);
+        int[] input={2,1,1,1,1,1,3,0,0,0,1,-1,-1,20,12,0,0,-1};
+        System.arraycopy(input,0,profile,0,input.length);
+        profile[44]=0xffeeaa;
+        profile[45]=0;
+        profile[46]=145;
+        profile[47]=50;
+        NativeCore.resolve(profile);
+        if(profile[0]!=0xffeeaa || profile[1]!=0 || profile[2]!=145 || profile[3]!=128 || profile[13]!=20 || profile[15]!=1000 || profile[16]!=0)
+            throw new AssertionError("键盘或按键夜间参数错误");
         int admissionCases=0;
         for (String name : new String[]{"com.android.settings","com.demo",Policy.HOST,"android",
                 "com.android.mms","com.oplus.notes"," com.example.padded "}) {

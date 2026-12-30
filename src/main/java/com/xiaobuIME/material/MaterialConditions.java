@@ -27,6 +27,14 @@ final class MaterialConditions {
         return f.get(null);
     }
 
+    static Method sdkMethod(ClassLoader loader) throws ReflectiveOperationException {
+        try {
+            Method m=loader.loadClass("com.oplus.keyboard.utils.os.b").getDeclaredMethod("a");
+            if(Modifier.isStatic(m.getModifiers()) && m.getReturnType()==int.class) return m;
+        } catch (ClassNotFoundException | NoSuchMethodException ignored) {}
+        return loader.loadClass("com.oplus.dmp.sdk.d").getDeclaredMethod("v");
+    }
+
     static String read(Method check,Boolean allowed,Boolean current) {
         String base="上次应用准入="+allowed+" 内部材质状态="+current;
         Class<?> type=check.getDeclaringClass();
@@ -34,7 +42,7 @@ final class MaterialConditions {
         if (!type.getName().equals("com.oplus.keyboard.base.util.f") || !check.getName().equals("b"))
             return base+" 未识别条件接口";
         ClassLoader loader=type.getClassLoader();
-        Object sdk=safe(()->call(loader.loadClass("com.oplus.dmp.sdk.d"),null,"v",int.class));
+        Object sdk=safe(()->sdkMethod(loader).invoke(null));
         Object live=safe(()->{
             Object a=field(type,"a");
             return a.getClass().getMethod("getValue").invoke(a);
@@ -51,6 +59,11 @@ final class MaterialConditions {
     }
 
     static Boolean support(ClassLoader loader) {
+        Object modern=safe(()->{
+            Object t=call(loader.loadClass("h.i"),null,"v",null);
+            return call(loader.loadClass("com.oplus.keyboard.base.theme.b"),t,"s",boolean.class);
+        });
+        if(modern instanceof Boolean) return (Boolean)modern;
         Object support=safe(()->{
             Object t=call(loader.loadClass("c.a.c.i.obf.L"),null,"C",null);
             return call(loader.loadClass("com.oplus.keyboard.base.theme.b"),t,"r",boolean.class);

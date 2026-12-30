@@ -7,6 +7,7 @@ import android.os.ResultReceiver;
 public final class CornerSettings extends BroadcastReceiver {
     static Intent style(Context context,Intent intent,SharedPreferences options) {
         return Diagnostics.attach(context,intent,options)
+                .putExtra("profiles",options.getString("profiles",""))
                 .putExtra(Policy.CUSTOM,options.getBoolean(Policy.CUSTOM,Policy.CUSTOM_DEFAULT))
                 // 升级后尚未重启的旧版宿主仍会读取此字段。
                 .putExtra("style_global",true)

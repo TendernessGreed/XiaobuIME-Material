@@ -20,7 +20,7 @@ ns = "{http://schemas.android.com/apk/res/android}"
 assert len(manifest.findall(".//activity-alias/intent-filter/category")) == 1
 assert any(item.get(ns+"name") == "de.robv.android.xposed.category.MODULE_SETTINGS" for item in manifest.iter("category"))
 assert manifest.find("application").get(ns+"description")
-assert apk.get_androidversion_name()=="2.0" and int(apk.get_androidversion_code())==2612210
+assert apk.get_androidversion_name()=="2.1" and int(apk.get_androidversion_code())==2612301
 assert manifest.find("application").get(ns+"enableOnBackInvokedCallback")=="true"
 assert manifest.find("application/activity").get(ns+"excludeFromRecents")=="false"
 aligner=Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0"/("zipalign.exe" if os.name=="nt" else "zipalign")
@@ -34,7 +34,7 @@ with ZipFile(out) as z:
     strings = module.get_strings()
     assert {"小布输入法将使用默认材质。","小布输入法将使用通透材质。","模块运行中"} <= set(strings)
     assert not {"通透材质已开启","通透材质已关闭"}.intersection(strings)
-    assert {"setMaterialParams","setBlurRadius","自定义样式","不透明度","模糊半径"} <= set(strings)
+    assert {"setMaterialParams","setBlurRadius","自定义键盘样式","自定义按键样式","材质颜色","不透明度","模糊半径"} <= set(strings)
     assert "重置" in strings
     assert not {"全局生效","自定义样式在全部应用中生效。","自定义样式仅在第三方应用中生效。"}.intersection(strings)
     assert {"调试","记录日志","导出日志","清空日志","打开小布输入法应用信息","android.settings.APPLICATION_DETAILS_SETTINGS"} <= set(strings)
@@ -64,7 +64,7 @@ with ZipFile(out) as z:
     assert z.getinfo("classes.dex").compress_type == 8
     core = module.get_class("Lcom/xiaobuIME/material/NativeCore;")
     methods = {m.get_name() for m in core.get_methods() if "native" in m.get_access_flags_string()}
-    assert methods == {"admission","corners","tint","scan"}
+    assert methods == {"admission","corners","tint","scan","resolve"}
     for name in methods:
         assert ("Java_com_xiaobuIME_material_NativeCore_"+name).encode() in native
     assert any(m.get_name()=="nextDex" and m.get_descriptor()=="()[B"
@@ -80,7 +80,9 @@ with ZipFile(out) as z:
                 "强制启用后通透材质仍未开启，请在「调试」中开启「记录日志」，复现问题后导出日志并反馈。"}.intersection(strings)
     assert not any(t in b"".join(dexes) for t in [b"force_material",b"material_force"])
     assert "夜间模式未跟随系统，可能影响通透材质。" not in strings and "repair" not in strings
-    assert "依据场景自适应输入法圆角。\n搜索场景使用圆角，多行编辑场景使用小圆角。\n聊天、评论和未知场景使用直角。" in strings
+    assert {"依据场景自适应输入法圆角。","悬浮键盘保留原生圆角。","统一样式","亮色模式","暗色模式",
+            "按键圆角","横向间距","纵向间距","按键大小","文字颜色","本页所有条件需要重新呼出小布输入法生效。"} <= set(strings)
+    assert not {"需重新呼出小布输入法生效。","需重启小布输入法生效。","材质底色","按键不透明度","按下反馈不透明度","按键文字颜色","黑名单","独立配置","按键布局","文字与符号颜色","普通按键不透明度","功能按键不透明度","使用原生样式，已选参数保留。"} & set(strings)
     assert module.get_class("L"+main.replace(".", "/")+";").get_superclassname() == "Lio/github/libxposed/api/XposedModule;"
     assert not any(c.get_name().startswith("Lio/github/libxposed/") for c in module.get_classes())
     calls = [i.get_output() for m in module.get_encoded_methods()
@@ -101,11 +103,14 @@ print("APK SHA-256",sha256(out.read_bytes()).hexdigest())
 if len(sys.argv)==1:
     sys.exit(0)
 host = Path(sys.argv[1])
-assert sha256(host.read_bytes()).hexdigest()=="eb9122342e5f05f082ee92557c7505b0d06a3bec8bd5af949c658a40c5d516b2"
+digest=sha256(host.read_bytes()).hexdigest()
+modern=digest=="5155eb19ee98bcfcf380f0ee82dcdf9ce48685c28d6f3d77d7351b67a5f24b65"
+assert modern or digest=="eb9122342e5f05f082ee92557c7505b0d06a3bec8bd5af949c658a40c5d516b2"
 src=APK(str(host))
 assert src.get_package()=="com.oplus.keyboard"
 methods = {}
-for method in DEX(src.get_dex()).get_encoded_methods():
+for dex in src.get_all_dex():
+  for method in DEX(dex).get_encoded_methods():
     methods[(method.get_class_name(),method.get_name(),method.get_descriptor())] = method
 def inspect(owner,name,desc,static=True):
     method = methods[("L"+owner+";", name, desc)]
@@ -115,13 +120,23 @@ def inspect(owner,name,desc,static=True):
 
 editor = "Landroid/view/inputmethod/EditorInfo;"
 inspect("com/oplus/keyboard/service/ImeService","onCreate","()V",False)
-gate = inspect("com/oplus/drs/core/db/a","D","("+editor+")Z")
+owner,name=("com/oplus/keyboard/security/d","G") if modern else ("com/oplus/drs/core/db/a","D")
+gate = inspect(owner,name,"("+editor+")Z")
 assert "packageName" in gate and "com.android.settings" in gate and "mms_keyboard_material_adapted" in gate
-caller = "com/oplus/keyboard/input/manager/v"
+caller = "com/oplus/keyboard/input/manager/"+("A" if modern else "v")
+if modern:
+    view="com/oplus/keyboard/input/view/body/t"
+    key="Lcom/oplus/keyboard/base/entity/f;"
+    draw=inspect(view,"g","(Landroid/graphics/Canvas; "+key+")V",False)
+    assert all(x in draw for x in ("->j(","->e(Landroid/graphics/Canvas;","colorKeyMark","->n("))
+    lookup=inspect(view,"j","("+key+" Z)Landroid/graphics/drawable/Drawable;")
+    assert all(x in lookup for x in ("bgKeyNormalBlur","bgKeyNormal","bgKeyPressed","bgFuncKeyNormal","bgFuncKeyPressed","bgEnterOtherNormal","bgEnterOtherPressed"))
+    inspect("c/a/c/i/obf/L","I","(Lcom/oplus/keyboard/base/enums/KeyboardType; Ljava/lang/String;)Ljava/lang/Integer;")
+    inspect(view,"e","(Landroid/graphics/Canvas; Landroid/graphics/drawable/Drawable;)V",False)
 apply = inspect(caller,"a","("+editor+" Z)V")
 refresh = inspect(caller,"l","(Z Z)V")
 for body in (apply,refresh):
-    assert "Lcom/oplus/drs/core/db/a;->D(" in body
+    assert "L"+owner+";->"+name+"(" in body
 assert "applyBlurEnable pkg=" in apply
 assert "Lcom/oplus/keyboard/base/util/f;->c()Z" in inspect("com/oplus/keyboard/base/util/f","b","()Z")
 print("宿主接口核验通过")

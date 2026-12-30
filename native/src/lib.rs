@@ -4,6 +4,7 @@ extern crate alloc;
 mod bridge;
 mod dex;
 mod policy;
+mod styles;
 
 // Android 只链接 core、alloc 和系统 libc。桌面测试使用标准库及其测试运行器。
 #[cfg(target_os = "android")]

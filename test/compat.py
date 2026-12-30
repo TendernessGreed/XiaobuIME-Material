@@ -36,7 +36,12 @@ with TemporaryDirectory(dir=root/"build") as temp:
     def check(p,*args):
         run([java,"-Xcheck:jni","-Djava.library.path="+str(root/"native/target/release"),"-cp",w,test,p,*args],check=True)
     if len(sys.argv)>1:
-        check(Path(sys.argv[1]),"D","com.oplus.drs.core.db.a")
+        from hashlib import sha256
+        host=Path(sys.argv[1])
+        if sha256(host.read_bytes()).hexdigest()=="5155eb19ee98bcfcf380f0ee82dcdf9ce48685c28d6f3d77d7351b67a5f24b65":
+            check(host,"G","com.oplus.keyboard.security.d")
+        else:
+            check(host,"D","com.oplus.drs.core.db.a")
     check(root/"build/outputs/apk/release/XiaobuIME-Material-release-unsigned.apk")
     def fixture(n,src,match):
         file=w/"Engine.java"
